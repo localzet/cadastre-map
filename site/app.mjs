@@ -52,7 +52,28 @@ for(const def of catalog){
  let errors=0;layer.on('loading',()=>{errors=0;state.textContent='загрузка'});layer.on('tileerror',event=>{if(event.error?.name==='AbortError')return;errors++;state.textContent='ошибка';if(errors===1)status('WMS: '+describeError(event.error||Error('Не удалось загрузить тайл НСПД.')))});layer.on('load',()=>{state.textContent=errors?'ошибка ('+errors+')':'ответ получен'});input.onchange=set;set();raster.set(def.id,{def,layer,input,state});
 }
 $('opacity').oninput=()=>raster.forEach(x=>x.layer.setOpacity(Number($('opacity').value)));
-function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+let garController=null;
+async function lookupGar(query,container){
+ garController?.abort();const c=new AbortController();garController=c;
+ if(root===direct){container.textContent='Для поиска ГАР подключите шлюз с региональным индексом.';return}
+ container.textContent='ГАР: поиск…';
+ try{
+  const result=await json(params(root+'/api/gar/lookup',query),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
+  if(c.signal.aborted)return;
+  container.replaceChildren();
+  const head=document.createElement('p');head.textContent='ГАР / ФНС, снимок '+result.snapshotDate+'; '+(result.matchType==='address_candidate'?'кандидаты по адресу, связь с геометрией не подтверждена.':'совпадение идентификатора в ГАР, не выписка ЕГРН.');container.append(head);
+  if(!result.items.length)container.append(document.createTextNode('Совпадений в загруженном индексе нет.'));
+  for(const item of result.items){
+   const el=document.createElement('div'),title=document.createElement('strong');title.textContent=item.address;el.append(title);
+   const id=document.createElement('p');id.textContent='ФИАС: '+item.guid;el.append(id);
+   for(const cad of item.cadastralNumbers){const p=document.createElement('p');p.textContent='Кадастровый номер по ГАР: '+cad+' ';const b=document.createElement('button');b.type='button';b.textContent='Проверить НСПД';b.onclick=()=>{$('query').value=cad;$('search').requestSubmit()};p.append(b);el.append(p)}
+   container.append(document.createElement('hr'),el);
+  }
+  if(result.truncated)container.append(document.createTextNode('Показаны первые 20 совпадений; уточните адрес.'));
+ }catch(e){if(!c.signal.aborted)container.textContent='ГАР: '+(e.message||'ошибка загрузки')}
+}
+$('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();const query=id?{id}:{city:$('garCity').value,street:$('garStreet').value,house:$('garHouse').value};lookupGar(query,$('garResult'))};
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
 function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',wfs:'#a88fff',import:'#60d995'};
 const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);

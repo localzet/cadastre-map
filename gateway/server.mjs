@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {garLookup} from './gar.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -204,7 +205,7 @@ function canonicalCacheKey(target,base){
  return u.pathname+'?'+u.searchParams.toString();
 }
 export function createGatewayServer({
- upstreamBase=host,fetchImpl=globalThis.fetch,
+ upstreamBase=host,fetchImpl=globalThis.fetch,garPath=process.env.GAR_DB_PATH||resolve('data/gar61.sqlite'),
  minIntervalMs=envInt('NSPD_MIN_INTERVAL_MS',500,0,60000),
  maxConcurrent=envInt('NSPD_MAX_CONCURRENT',2,1,8),
  maxQueue=envInt('NSPD_MAX_QUEUE',200,1,2000),
@@ -241,6 +242,10 @@ export function createGatewayServer({
    return send(res,200,'Gateway ready; upstream not tested',{'X-Upstream-Queue':String(stats.queued),'X-Upstream-Active':String(stats.active)});
   }
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+  if(url.pathname==='/api/gar/lookup'&&req.method==='GET'){
+   const result=garLookup(garPath,url.searchParams);
+   return send(res,result.status,result.message,{},result.data);
+  }
   const target=route(url,req.method);
   if(!target)return send(res,404,'Route not allowed');
   const context={requestId:randomUUID(),operation:target.operation==='GETMAP'||target.operation==='GETFEATUREINFO'?'WMS':target.operation,operationDetail:target.operation,startedAt:Date.now(),layer:target.layer};
