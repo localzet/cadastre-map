@@ -1,4 +1,5 @@
-import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,REGISTRY_KEY} from './registry.mjs';
+import {validateDraft} from './geometry-edit.mjs';
+import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,reviewManualBuilding,REGISTRY_KEY} from './registry.mjs';
 import {compareBuilding,isFactualBuilding,batchBuildings} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
@@ -11,8 +12,24 @@ let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}cat
 let root=defaultRoot;try{root=gateway(saved)||defaultRoot}catch{}
 const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
 $('gateway').value=root===direct?'':root;
-$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;refreshDataStatus();cancelEdit();if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
 
+let dataStatusAbort;
+async function refreshDataStatus(){
+ dataStatusAbort?.abort();const c=new AbortController();dataStatusAbort=c;const box=$('dataStatus');
+ if(root===direct){box.textContent='Прямой режим. Для проверки локальных индексов подключите шлюз.';return}
+ box.textContent='Проверка индексов…';
+ try{
+  const response=await fetch(root+'/api/data-status',{signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)]),credentials:'omit'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const data=await response.json();if(c.signal.aborted)return;
+  const labels={gar:'ГАР / ФИАС',overture:'Overture (полные контуры)',housing:'ГИС ЖКХ',nspd:'НСПД',osm:'OSM',registry:'Общий реестр'};
+  const states={available:'индекс доступен',missing:'индекс отсутствует',invalid:'индекс повреждён или несовместим',not_checked:'внешний источник не проверялся',configured:'настроен',disabled:'отключён'};
+  box.replaceChildren();
+  for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+s.snapshotDate:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
+ }catch(e){if(!c.signal.aborted)box.textContent='Диагностика шлюза: '+e.message}
+}
+$('dataRefresh').onclick=refreshDataStatus;refreshDataStatus();
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
@@ -75,6 +92,22 @@ async function lookupGar(query,container){
  }catch(e){if(!c.signal.aborted)container.textContent='ГАР: '+(e.message||'ошибка загрузки')}
 }
 $('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();const query=id?{id}:{city:$('garCity').value,street:$('garStreet').value,house:$('garHouse').value};lookupGar(query,$('garResult'))};
+let housingController=null;
+async function lookupHousing(id,container){
+ housingController?.abort();const c=new AbortController();housingController=c;
+ if(root===direct){container.textContent='Подключите шлюз с индексом ЖКХ.';return}
+ container.textContent='ЖКХ: поиск…';
+ try{
+ const data=await json(params(root+'/api/housing/lookup',{id}),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
+ if(c.signal.aborted)return;container.replaceChildren();
+ const h=document.createElement('p');h.textContent=data.source+' · '+data.snapshotDate+' · '+data.license+' · справочные атрибуты по идентификатору, не геометрия ЕГРН.';container.append(h);
+ const names={address:'Адрес',year:'Год постройки',floors:'Этажность',area:'Площадь',wall:'Материал стен',condition:'Состояние',wear:'Износ',management:'Управление'};
+ for(const item of data.items){const el=document.createElement('dl');for(const [k,v] of Object.entries(item.attributes)){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=names[k]||k;dd.textContent=v;el.append(dt,dd)}container.append(el)}
+ if(!data.items.length)container.append(document.createTextNode('В загруженной выгрузке совпадений нет.'));
+ if(data.truncated)container.append(document.createTextNode(' Показано 20 совпадений.'));
+ }catch(e){if(!c.signal.aborted)container.textContent='ЖКХ: '+e.message}
+}
+$('housingForm').onsubmit=e=>{e.preventDefault();lookupHousing($('housingId').value.trim(),$('housingResult'))};
 function showGeometryCandidates(f,box){
  box.replaceChildren();
  const r=compareBuilding(f,[...stored.values()]);
@@ -86,7 +119,7 @@ function showGeometryCandidates(f,box){
  }
  if(r.skipped||r.truncated)box.append(document.createTextNode(' Пропущено сложных геометрий: '+r.skipped+(r.truncated?'; показаны первые 10 кандидатов.':'.')));
 }
-function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;const housingId=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?cadastral:typeof fias==='string'?fias:null;if(housingId){const result=document.createElement('div'),b=document.createElement('button');b.type='button';b.textContent='Сведения ЖКХ';b.onclick=()=>lookupHousing(housingId,result);box.append(b,result)}if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
 function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',overture:'#bb78f7',wfs:'#a88fff',import:'#60d995'};
 const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
@@ -161,26 +194,82 @@ async function registryRequest(method='GET',payload){
  const response=await fetch(session.root+'/api/registry',{method,headers:{Authorization:'Bearer '+session.token,Accept:'application/json',...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:AbortSignal.timeout(15000),credentials:'omit',redirect:'error'});
  const result=await response.json();if(!response.ok)throw Error(result.message||'Ошибка сервера');
  if(remoteRegistry!==session||root!==session.root)throw Error('Сеанс реестра изменился.');
- session.revision=result.revision;session.operator=result.operator;registry=result.state;
+ session.revision=result.revision;session.operator=result.operator;registry=result.state;renderDrafts();
  $('registryStatus').textContent='Сервер · '+session.operator+' · ревизия '+session.revision+' · групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;
  $('registryExport').disabled=!registry.records.length;
 }
 $('registryConnect').onsubmit=async e=>{e.preventDefault();const token=$('registryToken').value.trim();$('registryToken').value='';
  if(root===direct){$('registryStatus').textContent='Сначала подключите собственный шлюз.';return}
- remoteRegistry={root,token};registry=null;try{await registryRequest()}catch(e){remoteRegistry=null;refreshRegistry();$('registryStatus').textContent='Сервер не подключён: '+e.message+'; используется локальный режим.'}map.closePopup();
+ cancelEdit();remoteRegistry={root,token};registry=null;try{await registryRequest()}catch(e){remoteRegistry=null;refreshRegistry();$('registryStatus').textContent='Сервер не подключён: '+e.message+'; используется локальный режим.'}map.closePopup();
 };
-$('registryLocal').onclick=()=>{remoteRegistry=null;refreshRegistry();map.closePopup()};
+$('registryLocal').onclick=()=>{cancelEdit();remoteRegistry=null;refreshRegistry();map.closePopup()};
 $('registryRefresh').onclick=async()=>{if(!remoteRegistry){refreshRegistry();return}try{await registryRequest();map.closePopup()}catch(e){$('registryStatus').textContent=e.message}};
 function refreshRegistry(){
  if(remoteRegistry)return;
- try{registry=loadRegistry(localStorage);$('registryStatus').textContent='Локальных групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;$('registryExport').disabled=!registry.records.length}
+ try{registry=loadRegistry(localStorage);renderDrafts();$('registryStatus').textContent='Локальных групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;$('registryExport').disabled=!registry.records.length}
  catch(e){registry=null;$('registryStatus').textContent='Реестр недоступен: '+e.message;$('registryExport').disabled=true}
 }
-refreshRegistry();
 window.addEventListener('storage',e=>{if(e.key===REGISTRY_KEY&&!remoteRegistry)refreshRegistry()});
 $('registryExport').onclick=()=>{
  if(!registry)return;
  const url=URL.createObjectURL(new Blob([JSON.stringify(registry,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='building-operator-registry.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+let geometryEdit=null;
+const draftLayer=L.geoJSON(null,{style:f=>({color:'#e879f9',weight:3,dashArray:'6 4',fillOpacity:.15,interactive:f.properties.kind==='manual',bubblingMouseEvents:false}),onEachFeature:(f,l)=>{if(f.properties.kind==='manual')l.bindPopup(()=>manualPopup(f.properties.id))}}).addTo(map);
+const editMarkers=L.layerGroup().addTo(map);
+refreshRegistry();
+function renderDrafts(){
+ draftLayer.clearLayers();
+ for(const r of registry?.records||[])if(r.draftGeometry)draftLayer.addData({type:'Feature',geometry:r.draftGeometry,properties:{id:r.id,kind:r.kind||'correction'}});
+ draftLayer.bringToFront();
+}
+function cancelEdit(){
+ geometryEdit=null;editMarkers.clearLayers();$('editPanel').hidden=true;map.getContainer().style.cursor='';renderDrafts();
+}
+map.getContainer().addEventListener('click',e=>{if(!geometryEdit||e.target.closest('.leaflet-marker-icon,.leaflet-control,.leaflet-popup'))return;e.stopPropagation();const p=map.mouseEventToLatLng(e);if(geometryEdit.points.length<500){geometryEdit.points.push([p.lng,p.lat]);renderEdit()}},true);
+function renderEdit(){
+ const e=geometryEdit;if(!e)return;editMarkers.clearLayers();
+ const points=e.points;
+ if(points.length>=2)L.polyline(points.map(([x,y])=>[y,x]),{color:'#e879f9',dashArray:'5 4',interactive:false}).addTo(editMarkers);
+ points.forEach(([x,y],i)=>{
+  const marker=L.marker([y,x],{draggable:true,title:'Вершина '+(i+1),bubblingMouseEvents:false}).addTo(editMarkers);
+  marker.on('dragend',()=>{const p=marker.getLatLng();points[i]=[p.lng,p.lat];renderEdit()});
+  marker.on('contextmenu',ev=>{L.DomEvent.stop(ev);points.splice(i,1);renderEdit()});
+ });
+ $('editStatus').textContent='Вершин: '+points.length+'. Клик по карте добавляет вершину; перетаскивание изменяет, правый клик удаляет.';
+}
+function manualPopup(id){
+ const box=document.createElement('div'),r=registry?.records.find(x=>x.id===id&&x.kind==='manual');
+ if(!r){box.textContent='Объект не найден.';return box}
+ const title=document.createElement('strong');title.textContent='Пользовательское здание · '+id;box.append(title);
+ const note=document.createElement('p');note.textContent='Независимый пользовательский объект. Не зарегистрированный кадастровый объект и не ML-детекция.';box.append(note);
+ const b=document.createElement('button');b.type='button';b.textContent='Изменить пользовательское здание';b.onclick=()=>startEdit(null,r);box.append(b);
+ const reason=document.createElement('textarea');reason.placeholder='Основание архивирования';reason.maxLength=1000;box.append(reason);
+ const archive=document.createElement('button'),message=document.createElement('p');archive.type='button';archive.textContent='Архивировать здание';archive.onclick=async()=>{try{if(remoteRegistry)await registryRequest('POST',{revision:remoteRegistry.revision,action:'archive_manual',recordId:id,note:reason.value});else{if(!navigator.locks)throw Error('Требуется Web Locks.');await navigator.locks.request(REGISTRY_KEY,()=>{const s=loadRegistry(localStorage);if(JSON.stringify(s)!==JSON.stringify(registry))throw Error('Реестр изменился.');persistRegistry(localStorage,reviewManualBuilding(s,{action:'archive_manual',recordId:id,note:reason.value}));refreshRegistry()})}map.closePopup()}catch(e){message.textContent=e.message}};box.append(archive,message);
+ const history=document.createElement('details'),summary=document.createElement('summary');summary.textContent='История ('+r.history.length+')';history.append(summary);for(const h of r.history){const p=document.createElement('p');p.textContent=h.at+' · '+h.action+' · '+h.note;history.append(p)}box.append(history);return box;
+}
+$('manualNew').onclick=()=>{if(!registry){$('registryStatus').textContent='Реестр недоступен.';return}if(map.getZoom()<16){$('registryStatus').textContent='Приблизьте карту до z16.';return}startEdit(null,null)};
+function startEdit(f,rec){
+ cancelEdit();const g=rec?.draftGeometry||f?.geometry;
+ geometryEdit={feature:f,manual:!f,recordId:rec?.id,points:g?.type==='Polygon'&&g.coordinates.length===1?g.coordinates[0].slice(0,-1).map(p=>[...p]):[],session:remoteRegistry,revision:remoteRegistry?.revision,localState:registry};
+ map.closePopup();$('editPanel').hidden=false;$('editPanel').scrollIntoView({block:'nearest'});$('editNote').value='';map.getContainer().style.cursor='crosshair';renderEdit();
+}
+$('editUndo').onclick=()=>{geometryEdit?.points.pop();renderEdit()};
+$('editReset').onclick=()=>{if(geometryEdit)geometryEdit.points=[];renderEdit()};
+$('editCancel').onclick=cancelEdit;
+$('editSave').onclick=async()=>{
+ const e=geometryEdit;if(!e)return;
+ try{
+  if(e.session!==remoteRegistry||e.session&&e.revision!==remoteRegistry.revision||!e.session&&e.localState!==registry)throw Error('Реестр изменился. Откройте редактор заново.');
+  const draft=validateDraft({type:'Polygon',coordinates:[[...e.points,e.points[0]]]}),note=$('editNote').value;
+  const action=e.manual?(e.recordId?'edit_manual':'create_manual'):'edit_geometry';
+  if(e.session)await registryRequest('POST',{revision:e.revision,feature:e.feature,action,recordId:e.recordId,draft,note});
+  else{
+   if(!navigator.locks)throw Error('Требуется Web Locks.');
+   await navigator.locks.request(REGISTRY_KEY,()=>{const s=loadRegistry(localStorage);if(JSON.stringify(s)!==JSON.stringify(e.localState))throw Error('Реестр изменился.');const opts={action,draft,note,id:crypto.randomUUID(),recordId:e.recordId};persistRegistry(localStorage,e.manual?reviewManualBuilding(s,opts):reviewBuilding(s,e.feature,opts));refreshRegistry()});
+  }
+  cancelEdit();$('registryStatus').textContent+=' · Пользовательский контур сохранён.';
+ }catch(err){$('editStatus').textContent=err.message}
 };
 function registryControls(f,box){
  box.replaceChildren();
@@ -211,6 +300,8 @@ function registryControls(f,box){
  if(!rec)action('Зарегистрировать группу','register');
  for(const c of f.properties.candidates){action('Принять '+c.id,'accept',c.id);action('Отклонить '+c.id,'reject',c.id)}
  if(rec?.accepted)action('Отозвать принятое решение','revoke');
+ const edit=document.createElement('button');edit.type='button';edit.textContent='Редактировать пользовательский контур';edit.onclick=()=>startEdit(f,rec);buttons.push(edit);
+ if(rec?.draftGeometry)action('Сбросить пользовательский контур','reset_geometry');
  if(rec){const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='История решений ('+rec.history.length+')';details.append(summary);
  for(const h of rec.history){const p=document.createElement('p');p.textContent=h.at+' · '+h.action+' · '+(h.candidate||'')+' · '+h.note;details.append(p)}box.append(details)}
  box.append(note,...buttons,message);
@@ -223,7 +314,7 @@ const comparisonLayer=L.geoJSON(null,{style:f=>({color:comparisonColors[f.proper
  for(const c of p.candidates){const line=document.createElement('p');line.textContent='Кандидат ЕГРН '+c.id+' · IoU '+Math.round(c.iou*100)+'%';box.append(line)}
  const note=document.createElement('p');note.textContent='Это результат сравнения загруженных данных, не кадастровая привязка.';box.append(note);const controls=document.createElement('div');registryControls(f,controls);box.append(controls);return box});
 }}).addTo(map);
-function invalidateComparison(){comparison=null;comparisonLayer.clearLayers();$('comparisonStatus').textContent='Нужно выполнить сравнение.';$('comparisonExport').disabled=true}
+function invalidateComparison(){cancelEdit();comparison=null;comparisonLayer.clearLayers();$('comparisonStatus').textContent='Нужно выполнить сравнение.';$('comparisonExport').disabled=true}
 $('comparison').onclick=()=>{
  try{
   if(map.getZoom()<16)throw Error('Приблизьте карту до z16 или выше.');
@@ -313,7 +404,7 @@ async function queryCadastreAt(latlng,explicit=false){
  const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(latlng).setContent(box).openOn(map);
  try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения НСПД по точке, не подтверждение связи с выбранным зданием. Пустой ответ не доказывает отсутствие записи.';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
 }
-map.on('click',e=>queryCadastreAt(e.latlng));
+map.on('click',e=>{if(!geometryEdit)queryCadastreAt(e.latlng)});
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>25*1024*1024)throw Error('Файл больше 25 МБ');let data=JSON.parse(await f.text());if(data.type==='Feature')data=featureCollection([data]);const r=extractFeatures(data,4326,'import');add(r.features);if(r.features.length)map.fitBounds(L.geoJSON(featureCollection(r.features)).getBounds(),{maxZoom:18});status('Импорт: '+r.features.length+' объектов; пропущено '+r.omitted)}catch(err){status('Импорт: '+err.message)}finally{e.target.value=''}};
 $('export').onclick=()=>{if(!stored.size)return status('Нет векторных объектов для экспорта. WMS — изображения.');const blob=new Blob([JSON.stringify(featureCollection([...stored.values()]),null,2)],{type:'application/geo+json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='cadastre-map.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('locate').onclick=()=>map.locate({setView:true,maxZoom:18});map.on('locationerror',e=>status(e.message));

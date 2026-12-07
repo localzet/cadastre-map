@@ -1,5 +1,7 @@
 import http from 'node:http';
 import {garLookup} from './gar.mjs';
+import {dataStatus} from './data-status.mjs';
+import {housingLookup} from './housing.mjs';
 import {createRegistryService} from './registry.mjs';
 import {overtureLookup} from './overture.mjs';
 import {randomUUID} from 'node:crypto';
@@ -12,6 +14,7 @@ const assets=new Map([
  ['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],
  ['/matching.mjs',['matching.mjs','text/javascript']],
  ['/registry.mjs',['registry.mjs','text/javascript']],
+ ['/geometry-edit.mjs',['geometry-edit.mjs','text/javascript']],
  ['/vendor/polygon-clipping-0.15.7.mjs',['vendor/polygon-clipping-0.15.7.mjs','text/javascript']],
  ['/vendor/polygon-clipping-LICENSE.txt',['vendor/polygon-clipping-LICENSE.txt','text/plain']],
  ['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']],
@@ -212,6 +215,7 @@ function canonicalCacheKey(target,base){
 }
 export function createGatewayServer({
  upstreamBase=host,fetchImpl=globalThis.fetch,garPath=process.env.GAR_DB_PATH||resolve('data/gar61.sqlite'),overturePath=process.env.OVERTURE_DB_PATH||resolve('data/overture61.sqlite'),
+ housingPath=process.env.HOUSING_DB_PATH||resolve('data/housing61.sqlite'),
  registryPath=process.env.REGISTRY_DB_PATH||resolve('registry/reviews.sqlite'),registryOperators=JSON.parse(process.env.REGISTRY_OPERATORS||'{}'),
  minIntervalMs=envInt('NSPD_MIN_INTERVAL_MS',500,0,60000),
  maxConcurrent=envInt('NSPD_MAX_CONCURRENT',2,1,8),
@@ -250,6 +254,7 @@ export function createGatewayServer({
    return send(res,200,'Gateway ready; upstream not tested',{'X-Upstream-Queue':String(stats.queued),'X-Upstream-Active':String(stats.active)});
   }
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+  if(url.pathname==='/api/data-status'&&req.method==='GET'&&!url.search)return send(res,200,'',{},dataStatus({gar:garPath,overture:overturePath,housing:housingPath},registry.enabled));
   if(url.pathname==='/api/registry'){
    if(!registry.enabled)return send(res,503,'Серверный реестр не настроен.');
    const operator=registry.authenticate(req.headers.authorization);
@@ -265,6 +270,10 @@ export function createGatewayServer({
   }
   if(url.pathname==='/api/overture/buildings'&&req.method==='GET'){
    const result=overtureLookup(overturePath,url.searchParams);
+   return send(res,result.status,result.message,{},result.data);
+  }
+  if(url.pathname==='/api/housing/lookup'&&req.method==='GET'){
+   const result=housingLookup(housingPath,url.searchParams);
    return send(res,result.status,result.message,{},result.data);
   }
   if(url.pathname==='/api/gar/lookup'&&req.method==='GET'){

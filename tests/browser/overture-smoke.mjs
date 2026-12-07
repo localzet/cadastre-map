@@ -114,6 +114,38 @@ try {
  await page.locator('#registryLocal').click();
  await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('Локальных групп: 1'));
  console.log('Shared registry fixture: authenticated remote history and separate local state verified.');
+ // Local manual geometry is a separate revision, not a changed original contour.
+ await page.locator('#demo').selectOption('rostov');
+ const m3=await page.locator('#map').boundingBox();
+ await page.mouse.click(m3.x+m3.width/2,m3.y+m3.height/2);
+ await page.getByRole('button',{name:'Редактировать пользовательский контур'}).click();
+ await page.locator('#editPanel').waitFor({state:'visible'});
+ await page.locator('#editNote').fill('Контур для теста, отдельно от исходного');
+ await page.locator('#editSave').click();
+ await page.locator('#editPanel').waitFor({state:'hidden'});
+ const edited=await page.evaluate(()=>JSON.parse(localStorage.getItem('cadastre-map.operator-registry.v1')));
+ assert.equal(edited.records[0].history.at(-1).action,'edit_geometry');
+ assert.equal(edited.records[0].draftGeometry.type,'Polygon');
+ assert.equal(edited.records[0].accepted,'61:44:0000001:1');
+ assert.equal(edited.records[0].history.at(-1).evidence.geometry.type,'Polygon');
+ await page.locator('#housingId').fill('61:44:0000001:1');
+ await page.locator('#housingForm button').click();
+ await page.waitForFunction(()=>document.querySelector('#housingResult')?.textContent.includes('Индекс ЖКХ не загружен'));
+ await page.locator('#dataRefresh').click();
+ await page.waitForFunction(()=>document.querySelector('#dataStatus')?.textContent.includes('ГИС ЖКХ: индекс отсутствует'));
+ console.log('Manual geometry revision, missing housing index and data status verified.');
+ await page.locator('#manualNew').click();
+ await page.locator('#editPanel').waitFor({state:'visible'});
+ const b3=await page.locator('#map').boundingBox();
+ for(const [x,y] of [[-60,-60],[-30,-60],[-30,-30],[-60,-30]])await page.mouse.click(b3.x+b3.width/2+x,b3.y+b3.height/2+y);
+ await page.locator('#editNote').fill('Независимое тестовое наблюдение');
+ await page.locator('#editSave').click();
+ await page.locator('#editPanel').waitFor({state:'hidden'});
+ const manual=await page.evaluate(()=>JSON.parse(localStorage.getItem('cadastre-map.operator-registry.v1')).records.find(r=>r.kind==='manual'));
+ assert.equal(manual.accepted,null);assert.equal(manual.history[0].action,'create_manual');
+ console.log('Standalone manual building verified; no cadastral identity assigned.');
+
+
 
  await page.locator('#clear').click();
  assert.equal(await page.locator('#comparisonExport').isEnabled(),false);
