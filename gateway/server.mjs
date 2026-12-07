@@ -194,52 +194,52 @@ export function createGatewayServer({
   const disconnected=new AbortController();
   res.on('close',()=>{if(!res.writableFinished)disconnected.abort()});
   const requestSignal=AbortSignal.any([disconnected.signal,AbortSignal.timeout(120000)]);
-  let upstream;
+  let result;
   try{
-   upstream=await scheduler.schedule(async()=>{
-    const response=await fetchImpl(base+target.path+target.query,{
+   result=await scheduler.schedule(async()=>{
+    const upstream=await fetchImpl(base+target.path+target.query,{
      method:req.method,headers:upstreamHeaders(target.layer,req.method),body:payload,
      redirect:'manual',signal:requestSignal
     });
-    if(response.status===429||response.status===503){
-     const retryMs=parseRetryAfter(response.headers.get('retry-after'))??retryAfterDefaultMs;
-     scheduler.block(retryMs);
+    if(upstream.status===429||upstream.status===503){
+     const retryMs=parseRetryAfter(upstream.headers.get('retry-after'))??retryAfterDefaultMs;
+     scheduler.block(retryMs);await discard(upstream);return {upstream,kind:'retry'};
     }
-    return response;
+    if(upstream.status>=300&&upstream.status<400){await discard(upstream);return {upstream,kind:'redirect'}}
+    if(upstream.status===401||upstream.status===403){await discard(upstream);return {upstream,kind:'denied'}}
+    if(!upstream.ok){await discard(upstream);return {upstream,kind:'status'}}
+    const type=upstream.headers.get('content-type')||'application/octet-stream';
+    if(!/^(image\/(png|jpeg|webp)|application\/(json|geo\+json|xml|vnd\.ogc\.[\w.+-]+)|text\/(xml|plain))(?:;|$)/i.test(type)){
+     await discard(upstream);return {upstream,kind:'content'};
+    }
+    const length=Number(upstream.headers.get('content-length'));
+    if(Number.isFinite(length)&&length>MAX_BYTES){await discard(upstream);return {upstream,kind:'size'}}
+    const bytes=await readBounded(upstream,MAX_BYTES);
+    if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(type))putCached(key,{type,body:bytes});
+    return {upstream,type,bytes,kind:'ok'};
    },requestSignal);
   }catch(e){
    if(disconnected.signal.aborted||res.destroyed)return;
    if(requestSignal.aborted)return send(res,504,'Upstream request timed out');
    if(e.code==='QUEUE_FULL')return send(res,503,'Upstream queue is full; retry later',{'Retry-After':'5'});
-   return send(res,502,'Upstream unavailable: '+(e.cause?.code||e.name||'network error'));
+   return send(res,502,e.message==='Upstream response too large'?'Upstream response too large':'Upstream unavailable: '+(e.cause?.code||e.name||'network error'));
   }
-  try{
-   if(upstream.status>=300&&upstream.status<400){await discard(upstream);return send(res,502,'Unexpected upstream redirect')}
-   if(upstream.status===401||upstream.status===403){await discard(upstream);return send(res,upstream.status,'Upstream denied access; verify provider permissions',{'X-Upstream-Status':String(upstream.status)})}
-   if(upstream.status===429||upstream.status===503){
-    const retry=upstream.headers.get('retry-after')||String(Math.ceil(retryAfterDefaultMs/1000));
-    await discard(upstream);
-    return send(res,upstream.status,upstream.status===429?'Provider rate limit reached; gateway paused queued requests':'Provider temporarily unavailable; gateway paused queued requests',{'Retry-After':retry,'X-Upstream-Status':String(upstream.status)});
-   }
-   if(!upstream.ok){const status=upstream.status;await discard(upstream);return send(res,status,'Upstream HTTP '+status,{'X-Upstream-Status':String(status)})}
-   const type=upstream.headers.get('content-type')||'application/octet-stream';
-   if(!/^(image\/(png|jpeg|webp)|application\/(json|geo\+json|xml|vnd\.ogc\.[\w.+-]+)|text\/(xml|plain))(?:;|$)/i.test(type)){
-    await discard(upstream);return send(res,502,'Unexpected upstream content type');
-   }
-   const length=Number(upstream.headers.get('content-length'));
-   if(Number.isFinite(length)&&length>MAX_BYTES){await discard(upstream);return send(res,502,'Upstream response too large')}
-   const bytes=await readBounded(upstream,MAX_BYTES);
-   const headers={'Content-Type':type,'Content-Length':bytes.length,'X-Content-Type-Options':'nosniff'};
-   if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(type)){
-    putCached(key,{type,body:bytes});
-    if(cacheTtlMs&&cacheMaxBytes){headers['Cache-Control']='public, max-age='+Math.floor(cacheTtlMs/1000);headers['X-Cadastre-Cache']='MISS'}
-    else headers['Cache-Control']='no-store';
-   }else headers['Cache-Control']='no-store';
-   res.writeHead(upstream.status,headers);return res.end(bytes);
-  }catch(e){
-   if(disconnected.signal.aborted||res.destroyed)return;
-   return send(res,502,e.message==='Upstream response too large'?'Upstream response too large':'Upstream response failed: '+(e.cause?.code||e.name||'read error'));
+  const {upstream,type,bytes,kind}=result;
+  if(kind==='redirect')return send(res,502,'Unexpected upstream redirect');
+  if(kind==='denied')return send(res,upstream.status,'Upstream denied access; verify provider permissions',{'X-Upstream-Status':String(upstream.status)});
+  if(kind==='retry'){
+   const retry=upstream.headers.get('retry-after')||String(Math.ceil(retryAfterDefaultMs/1000));
+   return send(res,upstream.status,upstream.status===429?'Provider rate limit reached; gateway paused queued requests':'Provider temporarily unavailable; gateway paused queued requests',{'Retry-After':retry,'X-Upstream-Status':String(upstream.status)});
   }
+  if(kind==='status')return send(res,upstream.status,'Upstream HTTP '+upstream.status,{'X-Upstream-Status':String(upstream.status)});
+  if(kind==='content')return send(res,502,'Unexpected upstream content type');
+  if(kind==='size')return send(res,502,'Upstream response too large');
+  const headers={'Content-Type':type,'Content-Length':bytes.length,'X-Content-Type-Options':'nosniff'};
+  if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(type)){
+   if(cacheTtlMs&&cacheMaxBytes){headers['Cache-Control']='public, max-age='+Math.floor(cacheTtlMs/1000);headers['X-Cadastre-Cache']='MISS'}
+   else headers['Cache-Control']='no-store';
+  }else headers['Cache-Control']='no-store';
+  res.writeHead(upstream.status,headers);return res.end(bytes);
  });
  return {server,scheduler,cacheStats:()=>({entries:cache.size,bytes:cacheBytes})};
 }

@@ -62,6 +62,23 @@ test('429 is preserved and Retry-After pauses the shared upstream queue',async t
  const first=await firstPromise;assert.equal(first.status,429);assert.equal(first.headers.get('retry-after'),'1');
  const second=await secondPromise;assert.equal(second.status,200);assert.ok(secondStarted-started>=850);assert.equal(hits,2);
 });
+test('scheduler holds its concurrency slot until the upstream body is fully read',async t=>{
+ let active=0,maxActive=0;
+ const upstream=http.createServer((req,res)=>{
+  active++;maxActive=Math.max(maxActive,active);
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.write('{"ok":');
+  setTimeout(()=>{res.end('true}');active--},100);
+ });
+ const upstreamBase=await listen(upstream);
+ const app=createGatewayServer({upstreamBase,minIntervalMs:0,maxConcurrent:1,cacheTtlMs:0});
+ const base=await listen(app.server);
+ t.after(async()=>{await close(app.server);await close(upstream)});
+ const one=fetch(base+'/api/geoportal/v2/search/geoportal?query=one&thematicSearchId=1');
+ const two=fetch(base+'/api/geoportal/v2/search/geoportal?query=two&thematicSearchId=1');
+ const [r1,r2]=await Promise.all([one,two]);
+ assert.equal(r1.status,200);assert.equal(r2.status,200);assert.equal(maxActive,1);
+});
 test('aborted queued requests are removed before reaching upstream',async t=>{
  let hits=0;
  const upstream=http.createServer((req,res)=>{hits++;setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'image/png'});res.end('ok')}},80)});
