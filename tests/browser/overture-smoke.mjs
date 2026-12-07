@@ -50,6 +50,25 @@ try {
  assert.match(await popup.innerText(),/61:44:0000001:1 · IoU 100%/);
  assert.doesNotMatch(await popup.innerText(),/61:44:0000001:2/);
  console.log('Geometry fixture: building candidate IoU 100%, parcel excluded.');
+ // A full GeoParquet feature is served independently of the overview PMTiles.
+ await page.route('**/api/overture/buildings?*',route=>route.fulfill({json:{type:'FeatureCollection',release:'2026-11-18.0',features:[{type:'Feature',id:'gers-fixture',geometry:{type:'Polygon',coordinates:[ring]},properties:{_source:'overture',_geometry:'full_geoparquet',_release:'2026-11-18.0',sources:[{dataset:'fixture'}]}}]}}));
+ await page.locator('#overtureFull').click();
+ await page.waitForFunction(()=>document.querySelector('#count')?.textContent==='Векторных объектов: 4');
+ await page.locator('#comparison').click();
+ await page.waitForFunction(()=>document.querySelector('#comparisonStatus')?.textContent.includes('Групп: 1; пар OSM/Overture: 1; сильных кандидатов: 1'));
+ assert.equal(await page.locator('#comparisonExport').isEnabled(),true);
+ const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#comparisonExport').click()]);
+ assert.equal(download.suggestedFilename(),'building-comparison.geojson');
+ const stream=await download.createReadStream(),chunks=[];
+ for await(const chunk of stream)chunks.push(chunk);
+ const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ assert.equal(result.features.length,1);
+ assert.equal(result.features[0].properties.sources.length,2);
+ assert.equal(result.features[0].properties.candidates[0].id,'61:44:0000001:1');
+ assert.equal(result.features[0].properties.cad_num,undefined);
+ await page.locator('#clear').click();
+ assert.equal(await page.locator('#comparisonExport').isEnabled(),false);
+ console.log('Batch fixture: one group, two sources, one strong candidate; comparison export verified.');
 } finally {
  await browser?.close();
  await new Promise(resolve=>server.close(resolve));
