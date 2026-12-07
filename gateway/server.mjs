@@ -116,6 +116,17 @@ async function body(req){
  for await(const chunk of req){size+=chunk.length;if(size>MAX_BODY)throw Error('Request body too large');chunks.push(chunk)}
  const raw=Buffer.concat(chunks);JSON.parse(raw.toString('utf8'));return raw;
 }
+async function waitFor(ms,signal){
+ if(ms<=0)return;
+ if(signal.aborted)throw abortError();
+ await new Promise((resolve,reject)=>{
+  const timer=setTimeout(done,ms);
+  function cleanup(){signal.removeEventListener('abort',cancel)}
+  function done(){cleanup();resolve()}
+  function cancel(){clearTimeout(timer);cleanup();reject(abortError())}
+  signal.addEventListener('abort',cancel,{once:true});
+ });
+}
 async function discard(response){try{await response.body?.cancel()}catch{}}
 async function readBounded(response,maxBytes){
  if(!response.body)return Buffer.alloc(0);
@@ -197,14 +208,29 @@ export function createGatewayServer({
   let result;
   try{
    result=await scheduler.schedule(async()=>{
-    const upstream=await fetchImpl(base+target.path+target.query,{
+    const fetchOnce=()=>fetchImpl(base+target.path+target.query,{
      method:req.method,headers:upstreamHeaders(target.layer,req.method),body:payload,
      redirect:'manual',signal:requestSignal
     });
+    let upstream=await fetchOnce();
     if(upstream.status===429||upstream.status===503){
      const retryMs=parseRetryAfter(upstream.headers.get('retry-after'))??retryAfterDefaultMs;
-     scheduler.block(retryMs);await discard(upstream);return {upstream,kind:'retry'};
+     scheduler.block(retryMs);
+     // A failed WMS image tile is not retried by Leaflet. Respect short provider
+     // cooldowns and retry that idempotent GET once; never retry POST/search calls.
+     if(target.cacheable&&retryMs<=10000){
+      await discard(upstream);
+      await waitFor(retryMs,requestSignal);
+      upstream=await fetchOnce();
+      if(upstream.status===429||upstream.status===503){
+       const nextRetry=parseRetryAfter(upstream.headers.get('retry-after'))??retryAfterDefaultMs;
+       scheduler.block(nextRetry);
+      }
+     }else{
+      await discard(upstream);return {upstream,kind:'retry'};
+     }
     }
+    if(upstream.status===429||upstream.status===503){await discard(upstream);return {upstream,kind:'retry'}}
     if(upstream.status>=300&&upstream.status<400){await discard(upstream);return {upstream,kind:'redirect'}}
     if(upstream.status===401||upstream.status===403){await discard(upstream);return {upstream,kind:'denied'}}
     if(!upstream.ok){await discard(upstream);return {upstream,kind:'status'}}

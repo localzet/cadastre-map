@@ -63,6 +63,21 @@ test('429 is preserved and Retry-After pauses the shared upstream queue',async t
  const first=await firstPromise;assert.equal(first.status,429);assert.equal(first.headers.get('retry-after'),'1');
  const second=await secondPromise;assert.equal(second.status,200);assert.ok(secondStarted-started>=850);assert.equal(hits,2);
 });
+test('WMS tile retries once after a short Retry-After',async t=>{
+ let hits=0;
+ const upstream=http.createServer((req,res)=>{
+  hits++;
+  if(hits===1){res.writeHead(429,{'Retry-After':'1','Content-Type':'application/json'});res.end('slow down');return}
+  res.writeHead(200,{'Content-Type':'image/png'});res.end('tile');
+ });
+ const upstreamBase=await listen(upstream);
+ const app=createGatewayServer({upstreamBase,minIntervalMs:0,maxConcurrent:1,cacheTtlMs:60000,retryAfterDefaultMs:1000});
+ const base=await listen(app.server);
+ t.after(async()=>{await close(app.server);await close(upstream)});
+ const started=Date.now(),response=await fetch(base+wms());
+ assert.equal(response.status,200);assert.equal(await response.text(),'tile');
+ assert.equal(response.headers.get('x-cadastre-cache'),'MISS');assert.equal(hits,2);assert.ok(Date.now()-started>=850);
+});
 test('scheduler holds its concurrency slot until the upstream body is fully read',async t=>{
  let active=0,maxActive=0;
  const upstream=http.createServer((req,res)=>{
