@@ -15,7 +15,9 @@ const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
 L.control.scale({imperial:false}).addTo(map);
-$('demo').onchange=()=>{const p=ROSTOV_PRESETS[$('demo').value];if(p)map.setView(p.slice(0,2),p[2]);$('demo').value=''};
+function fitDemo(){const [w,s,e,n]=ROSTOV_DEMO.bounds;map.fitBounds([[s,w],[n,e]],{maxZoom:8,padding:[12,12]})}
+if(!initial.has('lat')&&!initial.has('lon')&&!initial.has('z'))fitDemo();
+$('demo').onchange=()=>{const selected=$('demo').value,p=ROSTOV_PRESETS[selected];if(selected==='region')fitDemo();else if(p)map.setView(p.slice(0,2),p[2]);$('demo').value=''};
 const bases={osm:L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}),esri:L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:21,attribution:'Imagery © Esri, Maxar, Earthstar Geographics and GIS User Community'})};
 let currentBase=bases.osm.addTo(map);
 $('base').onchange=()=>{if(currentBase)map.removeLayer(currentBase);currentBase=bases[$('base').value];if(currentBase)currentBase.addTo(map)};
@@ -50,16 +52,17 @@ for(const def of catalog){
  let errors=0;layer.on('loading',()=>{errors=0;state.textContent='загрузка'});layer.on('tileerror',event=>{if(event.error?.name==='AbortError')return;errors++;state.textContent='ошибка';if(errors===1)status('WMS: '+describeError(event.error||Error('Не удалось загрузить тайл НСПД.')))});layer.on('load',()=>{state.textContent=errors?'ошибка ('+errors+')':'ответ получен'});input.onchange=set;set();raster.set(def.id,{def,layer,input,state});
 }
 $('opacity').oninput=()=>raster.forEach(x=>x.layer.setOpacity(Number($('opacity').value)));
-function popup(f){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',wfs:'#a88fff',import:'#60d995'};
-const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995'}),onEachFeature:(f,l)=>l.bindPopup(()=>popup(f))}).addTo(map);
+const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
 
 // Overture is a display layer, deliberately excluded from the full-geometry store/export.
 // It is fetched independently of NSPD and Overpass; failed tiles never imply missing buildings.
 const overtureLayer=L.geoJSON(null,{
  attribution:'© <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation (ODbL)</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
  style:{color:'#bb78f7',weight:2,fillOpacity:.16,bubblingMouseEvents:false},
- onEachFeature:(f,l)=>l.bindPopup(()=>popup(f))
+ onEachFeature:bindFeature
 });
 let overtureClient=null,overtureAbort=null,overtureTimer=null;
 async function getOvertureClient(){
@@ -174,13 +177,14 @@ $('wfs').onsubmit=e=>{e.preventDefault();run(async signal=>{
  status('WFS: лимит 20 страниц; данные частичные.');
 })};
 let infoController=null;
-map.on('click',async e=>{
- if(map.getZoom()<15)return;infoController?.abort();const c=new AbortController();infoController=c;
- const active=[...raster.values()].filter(x=>x.input.checked&&x.def.category);if(!active.length)return;
- const s=map.getSize(),b=map.getBounds(),bounds=[...project([b.getWest(),b.getSouth()]),...project([b.getEast(),b.getNorth()])],p=map.latLngToContainerPoint(e.latlng);
- const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
- try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения по точке (не полный список области).';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
-});
+async function queryCadastreAt(latlng,explicit=false){
+ if(map.getZoom()<15){if(explicit)status('Для проверки НСПД приблизьте карту до z15.');return}infoController?.abort();const c=new AbortController();infoController=c;
+ const active=[...raster.values()].filter(x=>x.input.checked&&x.def.category);if(!active.length){if(explicit)status('Включите хотя бы один слой НСПД для проверки точки.');return}
+ const s=map.getSize(),b=map.getBounds(),bounds=[...project([b.getWest(),b.getSouth()]),...project([b.getEast(),b.getNorth()])],p=map.latLngToContainerPoint(latlng);
+ const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(latlng).setContent(box).openOn(map);
+ try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения НСПД по точке, не подтверждение связи с выбранным зданием. Пустой ответ не доказывает отсутствие записи.';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
+}
+map.on('click',e=>queryCadastreAt(e.latlng));
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>25*1024*1024)throw Error('Файл больше 25 МБ');let data=JSON.parse(await f.text());if(data.type==='Feature')data=featureCollection([data]);const r=extractFeatures(data,4326,'import');add(r.features);if(r.features.length)map.fitBounds(L.geoJSON(featureCollection(r.features)).getBounds(),{maxZoom:18});status('Импорт: '+r.features.length+' объектов; пропущено '+r.omitted)}catch(err){status('Импорт: '+err.message)}finally{e.target.value=''}};
 $('export').onclick=()=>{if(!stored.size)return status('Нет векторных объектов для экспорта. WMS — изображения.');const blob=new Blob([JSON.stringify(featureCollection([...stored.values()]),null,2)],{type:'application/geo+json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='cadastre-map.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('locate').onclick=()=>map.locate({setView:true,maxZoom:18});map.on('locationerror',e=>status(e.message));

@@ -22,7 +22,7 @@ try {
  await page.locator('#overture').uncheck();
  assert.equal(await page.locator('#overtureStatus').innerText(),'Выключено');
  await page.locator('#demo').selectOption('region');
- assert.match(await page.locator('#coords').innerText(),/z8/);
+ await page.waitForFunction(()=>/z[3-8]$/.test(document.querySelector('#coords')?.textContent||''));
 } finally {
  await browser?.close();
  await new Promise(resolve=>server.close(resolve));
