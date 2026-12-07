@@ -27,7 +27,7 @@ export function inspectRegistry(state,f){
 }
 function evidence(f){
  const p=f.properties;
- return {geometry:f.geometry,sources:p.sources,geometrySource:p.geometrySource,status:p.status,
+ return {geometry:f.geometry,sources:p.sources,geometrySource:p.geometrySource,status:p.status,...(p.cadastreBasis?{cadastreBasis:p.cadastreBasis}:{}),
   candidates:p.candidates.map(c=>({id:c.id,iou:c.iou,evidence:c.evidence}))};
 }
 export function reviewBuilding(state,f,{action,candidate=null,note='',id,draft=null,now=new Date().toISOString()}){
