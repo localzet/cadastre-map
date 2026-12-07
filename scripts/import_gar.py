@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
+from gar_remote import RemoteZip, archive_date, latest
 
 REGION = "61"
 CAD = re.compile(r"61:\d{2}:\d{6,7}:\d+")
@@ -22,8 +23,9 @@ def norm(value):
 
 class Snapshot:
     def __init__(self, path):
-        self.path = Path(path)
-        self.zip = zipfile.ZipFile(path) if self.path.is_file() else None
+        self.remote = path if isinstance(path, RemoteZip) else None
+        self.path = None if self.remote else Path(path)
+        self.zip = zipfile.ZipFile(path) if self.remote or self.path.is_file() else None
         self.names = self.zip.namelist() if self.zip else [
             p.relative_to(self.path).as_posix() for p in self.path.rglob("*.XML")
         ] + [p.relative_to(self.path).as_posix() for p in self.path.rglob("*.xml")]
@@ -152,8 +154,26 @@ def build(snapshot, output, date):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("snapshot", help="full official GAR ZIP or extracted root containing 61/")
-    parser.add_argument("--date", required=True, help="official snapshot date YYYY-MM-DD")
+    parser.add_argument("snapshot", nargs="?", help="full official GAR ZIP, extracted root, or official HTTPS full ZIP URL")
+    parser.add_argument("--latest", action="store_true", help="discover current official full ZIP through the FNS metadata service")
+    parser.add_argument("--date", help="official snapshot date YYYY-MM-DD (required for local archives)")
     parser.add_argument("--output", default="data/gar61.sqlite")
     args = parser.parse_args()
-    print(build(args.snapshot, args.output, args.date))
+    if args.latest:
+        if args.snapshot or args.date:
+            parser.error("--latest cannot be combined with snapshot or --date")
+        args.snapshot, args.date = latest()
+    if not args.snapshot:
+        parser.error("provide snapshot or --latest")
+    if args.snapshot.startswith("https://"):
+        date = archive_date(args.snapshot)
+        if args.date and args.date != date:
+            parser.error("--date disagrees with official URL")
+        print("FNS full snapshot:", date, flush=True)
+        with RemoteZip(args.snapshot) as source:
+            print(build(source, args.output, date), flush=True)
+            print("Downloaded bytes:", source.downloaded, "range requests:", source.requests, flush=True)
+    else:
+        if not args.date:
+            parser.error("--date required for local snapshot")
+        print(build(args.snapshot, args.output, args.date))

@@ -1,9 +1,11 @@
 import importlib.util
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import unittest
 import zipfile
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 spec = importlib.util.spec_from_file_location("gar_import", Path(__file__).resolve().parents[1]/"scripts/import_gar.py")
 gar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gar)
