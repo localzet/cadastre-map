@@ -1,0 +1,39 @@
+name: Live source acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/integration/source-acceptance.mjs'
+      - '.github/workflows/source-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify tested commit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check live NSPD with gateway TLS configuration
+        run: NODE_EXTRA_CA_CERTS=./gateway/certs/russian_trusted_root_ca.crt node tests/integration/source-acceptance.mjs --report acceptance.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-acceptance
+          path: acceptance.json
+          if-no-files-found: warn
