@@ -6,7 +6,12 @@ test('same-origin frontend and health endpoint',async t=>{
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const base='http://127.0.0.1:'+server.address().port;
  const page=await fetch(base+'/');assert.equal(page.status,200);assert.match(await page.text(),/CADASTRE/);
- const js=await fetch(base+'/app.mjs');assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);
+ // Module scripts send an Origin header, including same-origin module requests.
+ const js=await fetch(base+'/app.mjs',{headers:{Origin:base}});assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);assert.equal(js.headers.get('access-control-allow-origin'),base);
+ const external='http://localhost:8081';
+ const forwarded=await fetch(base+'/app.mjs',{headers:{Host:'localhost:8081',Origin:external}});assert.equal(forwarded.status,200);
+ assert.equal((await fetch(base+'/health',{headers:{Origin:base}})).status,200);
+ assert.equal((await fetch(base+'/app.mjs',{headers:{Origin:'http://localhost:9999'}})).status,403);
  assert.equal((await fetch(base+'/health').then(r=>r.json())).ok,true);
  assert.equal((await fetch(base+'/.env')).status,404);
  assert.equal((await fetch(base+'/api/geoportal/v1/intersects',{method:'POST',headers:{Origin:'https://example.invalid','Content-Type':'application/json'},body:'{}'})).status,403);

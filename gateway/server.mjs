@@ -37,10 +37,16 @@ export function route(url,method){
 function send(res,code,message){if(res.headersSent){res.destroy();return}res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify({ok:code===200,message}))}
 function cors(req,res){
  const origin=req.headers.origin;
- const port=Number(process.env.PORT||8080);
- const loopback=new Set(['http://localhost:'+port,'http://127.0.0.1:'+port,'http://[::1]:'+port]);
+ // Match the browser's external Host, not the container's internal listening port.
+ let localSameOrigin=false;
+ if(origin&&req.headers.host){
+  try{
+   const u=new URL(origin);
+   localSameOrigin=u.origin===origin&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&u.host.toLowerCase()===req.headers.host.toLowerCase();
+  }catch{}
+ }
  res.setHeader('Vary','Origin');
- if(origin&&!origins.has(origin)&&!loopback.has(origin))return false;
+ if(origin&&!origins.has(origin)&&!localSameOrigin)return false;
  if(origin)res.setHeader('Access-Control-Allow-Origin',origin);
  res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
  res.setHeader('Access-Control-Allow-Headers','Content-Type, Accept');
