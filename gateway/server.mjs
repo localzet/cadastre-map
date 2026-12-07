@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {garLookup} from './gar.mjs';
+import {housingLookup} from './housing.mjs';
 import {createRegistryService} from './registry.mjs';
 import {overtureLookup} from './overture.mjs';
 import {randomUUID} from 'node:crypto';
@@ -213,6 +214,7 @@ function canonicalCacheKey(target,base){
 }
 export function createGatewayServer({
  upstreamBase=host,fetchImpl=globalThis.fetch,garPath=process.env.GAR_DB_PATH||resolve('data/gar61.sqlite'),overturePath=process.env.OVERTURE_DB_PATH||resolve('data/overture61.sqlite'),
+ housingPath=process.env.HOUSING_DB_PATH||resolve('data/housing61.sqlite'),
  registryPath=process.env.REGISTRY_DB_PATH||resolve('registry/reviews.sqlite'),registryOperators=JSON.parse(process.env.REGISTRY_OPERATORS||'{}'),
  minIntervalMs=envInt('NSPD_MIN_INTERVAL_MS',500,0,60000),
  maxConcurrent=envInt('NSPD_MAX_CONCURRENT',2,1,8),
@@ -266,6 +268,10 @@ export function createGatewayServer({
   }
   if(url.pathname==='/api/overture/buildings'&&req.method==='GET'){
    const result=overtureLookup(overturePath,url.searchParams);
+   return send(res,result.status,result.message,{},result.data);
+  }
+  if(url.pathname==='/api/housing/lookup'&&req.method==='GET'){
+   const result=housingLookup(housingPath,url.searchParams);
    return send(res,result.status,result.message,{},result.data);
   }
   if(url.pathname==='/api/gar/lookup'&&req.method==='GET'){

@@ -76,6 +76,22 @@ async function lookupGar(query,container){
  }catch(e){if(!c.signal.aborted)container.textContent='ГАР: '+(e.message||'ошибка загрузки')}
 }
 $('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();const query=id?{id}:{city:$('garCity').value,street:$('garStreet').value,house:$('garHouse').value};lookupGar(query,$('garResult'))};
+let housingController=null;
+async function lookupHousing(id,container){
+ housingController?.abort();const c=new AbortController();housingController=c;
+ if(root===direct){container.textContent='Подключите шлюз с индексом ЖКХ.';return}
+ container.textContent='ЖКХ: поиск…';
+ try{
+ const data=await json(params(root+'/api/housing/lookup',{id}),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
+ if(c.signal.aborted)return;container.replaceChildren();
+ const h=document.createElement('p');h.textContent=data.source+' · '+data.snapshotDate+' · '+data.license+' · справочные атрибуты по идентификатору, не геометрия ЕГРН.';container.append(h);
+ const names={address:'Адрес',year:'Год постройки',floors:'Этажность',area:'Площадь',wall:'Материал стен',condition:'Состояние',wear:'Износ',management:'Управление'};
+ for(const item of data.items){const el=document.createElement('dl');for(const [k,v] of Object.entries(item.attributes)){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=names[k]||k;dd.textContent=v;el.append(dt,dd)}container.append(el)}
+ if(!data.items.length)container.append(document.createTextNode('В загруженной выгрузке совпадений нет.'));
+ if(data.truncated)container.append(document.createTextNode(' Показано 20 совпадений.'));
+ }catch(e){if(!c.signal.aborted)container.textContent='ЖКХ: '+e.message}
+}
+$('housingForm').onsubmit=e=>{e.preventDefault();lookupHousing($('housingId').value.trim(),$('housingResult'))};
 function showGeometryCandidates(f,box){
  box.replaceChildren();
  const r=compareBuilding(f,[...stored.values()]);
@@ -87,7 +103,7 @@ function showGeometryCandidates(f,box){
  }
  if(r.skipped||r.truncated)box.append(document.createTextNode(' Пропущено сложных геометрий: '+r.skipped+(r.truncated?'; показаны первые 10 кандидатов.':'.')));
 }
-function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;const housingId=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?cadastral:typeof fias==='string'?fias:null;if(housingId){const result=document.createElement('div'),b=document.createElement('button');b.type='button';b.textContent='Сведения ЖКХ';b.onclick=()=>lookupHousing(housingId,result);box.append(b,result)}if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
 function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',overture:'#bb78f7',wfs:'#a88fff',import:'#60d995'};
 const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
