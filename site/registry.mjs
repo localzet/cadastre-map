@@ -64,3 +64,17 @@ export function persistRegistry(storage,state){
  if(raw.length>4_000_000)throw Error('Лимит локального реестра. Экспортируйте решения; серверное хранилище пока не подключено.');
  storage.setItem(REGISTRY_KEY,raw);
 }
+
+export function reviewManualBuilding(state,{action,id,recordId,draft,note='',now=new Date().toISOString()}){
+ if(state?.schema!==1||!Array.isArray(state.records))throw Error('Неизвестный формат реестра.');
+ if(!['create_manual','edit_manual','archive_manual'].includes(action))throw Error('Неизвестное действие.');
+ if(typeof note!=='string'||!note.trim()||note.length>1000)throw Error('Укажите основание (до 1000 символов).');
+ const old=state.records.find(r=>r.id===recordId&&r.kind==='manual');
+ if(action!=='create_manual'&&(!old||old.archived))throw Error('Пользовательский объект не найден или архивирован.');
+ const key=action==='create_manual'?id:old.id;
+ if(!uuid.test(key||'')||action==='create_manual'&&state.records.some(r=>r.id===key))throw Error('Требуется уникальный UUID.');
+ const geometry=action==='archive_manual'?null:validateDraft(draft);
+ const entry={at:now,action,note:note.trim(),draftGeometry:geometry,evidence:{source:'manual_observation',geometry}};
+ const record={id:key,kind:'manual',keys:[JSON.stringify(['manual',key])],accepted:null,archived:action==='archive_manual',draftGeometry:geometry,history:[...(old?.history||[]),entry]};
+ return {schema:1,records:[...state.records.filter(r=>r.id!==key),record]};
+}

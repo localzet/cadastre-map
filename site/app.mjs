@@ -1,5 +1,5 @@
 import {validateDraft} from './geometry-edit.mjs';
-import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,REGISTRY_KEY} from './registry.mjs';
+import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,reviewManualBuilding,REGISTRY_KEY} from './registry.mjs';
 import {compareBuilding,isFactualBuilding,batchBuildings} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
@@ -215,12 +215,12 @@ $('registryExport').onclick=()=>{
  const url=URL.createObjectURL(new Blob([JSON.stringify(registry,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='building-operator-registry.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 let geometryEdit=null;
-const draftLayer=L.geoJSON(null,{style:{color:'#e879f9',weight:3,dashArray:'6 4',fillOpacity:.15,interactive:false}}).addTo(map);
+const draftLayer=L.geoJSON(null,{style:f=>({color:'#e879f9',weight:3,dashArray:'6 4',fillOpacity:.15,interactive:f.properties.kind==='manual',bubblingMouseEvents:false}),onEachFeature:(f,l)=>{if(f.properties.kind==='manual')l.bindPopup(()=>manualPopup(f.properties.id))}}).addTo(map);
 const editMarkers=L.layerGroup().addTo(map);
 refreshRegistry();
 function renderDrafts(){
  draftLayer.clearLayers();
- for(const r of registry?.records||[])if(r.draftGeometry)draftLayer.addData({type:'Feature',geometry:r.draftGeometry,properties:{id:r.id}});
+ for(const r of registry?.records||[])if(r.draftGeometry)draftLayer.addData({type:'Feature',geometry:r.draftGeometry,properties:{id:r.id,kind:r.kind||'correction'}});
  draftLayer.bringToFront();
 }
 function cancelEdit(){
@@ -238,9 +238,20 @@ function renderEdit(){
  });
  $('editStatus').textContent='Вершин: '+points.length+'. Клик по карте добавляет вершину; перетаскивание изменяет, правый клик удаляет.';
 }
+function manualPopup(id){
+ const box=document.createElement('div'),r=registry?.records.find(x=>x.id===id&&x.kind==='manual');
+ if(!r){box.textContent='Объект не найден.';return box}
+ const title=document.createElement('strong');title.textContent='Пользовательское здание · '+id;box.append(title);
+ const note=document.createElement('p');note.textContent='Независимый пользовательский объект. Не зарегистрированный кадастровый объект и не ML-детекция.';box.append(note);
+ const b=document.createElement('button');b.type='button';b.textContent='Изменить пользовательское здание';b.onclick=()=>startEdit(null,r);box.append(b);
+ const reason=document.createElement('textarea');reason.placeholder='Основание архивирования';reason.maxLength=1000;box.append(reason);
+ const archive=document.createElement('button'),message=document.createElement('p');archive.type='button';archive.textContent='Архивировать здание';archive.onclick=async()=>{try{if(remoteRegistry)await registryRequest('POST',{revision:remoteRegistry.revision,action:'archive_manual',recordId:id,note:reason.value});else{if(!navigator.locks)throw Error('Требуется Web Locks.');await navigator.locks.request(REGISTRY_KEY,()=>{const s=loadRegistry(localStorage);if(JSON.stringify(s)!==JSON.stringify(registry))throw Error('Реестр изменился.');persistRegistry(localStorage,reviewManualBuilding(s,{action:'archive_manual',recordId:id,note:reason.value}));refreshRegistry()})}map.closePopup()}catch(e){message.textContent=e.message}};box.append(archive,message);
+ const history=document.createElement('details'),summary=document.createElement('summary');summary.textContent='История ('+r.history.length+')';history.append(summary);for(const h of r.history){const p=document.createElement('p');p.textContent=h.at+' · '+h.action+' · '+h.note;history.append(p)}box.append(history);return box;
+}
+$('manualNew').onclick=()=>{if(!registry){$('registryStatus').textContent='Реестр недоступен.';return}if(map.getZoom()<16){$('registryStatus').textContent='Приблизьте карту до z16.';return}startEdit(null,null)};
 function startEdit(f,rec){
- cancelEdit();const g=rec?.draftGeometry||f.geometry;
- geometryEdit={feature:f,points:g.type==='Polygon'&&g.coordinates.length===1?g.coordinates[0].slice(0,-1).map(p=>[...p]):[],session:remoteRegistry,revision:remoteRegistry?.revision,localState:registry};
+ cancelEdit();const g=rec?.draftGeometry||f?.geometry;
+ geometryEdit={feature:f,manual:!f,recordId:rec?.id,points:g?.type==='Polygon'&&g.coordinates.length===1?g.coordinates[0].slice(0,-1).map(p=>[...p]):[],session:remoteRegistry,revision:remoteRegistry?.revision,localState:registry};
  map.closePopup();$('editPanel').hidden=false;$('editPanel').scrollIntoView({block:'nearest'});$('editNote').value='';map.getContainer().style.cursor='crosshair';renderEdit();
 }
 $('editUndo').onclick=()=>{geometryEdit?.points.pop();renderEdit()};
@@ -251,10 +262,11 @@ $('editSave').onclick=async()=>{
  try{
   if(e.session!==remoteRegistry||e.session&&e.revision!==remoteRegistry.revision||!e.session&&e.localState!==registry)throw Error('Реестр изменился. Откройте редактор заново.');
   const draft=validateDraft({type:'Polygon',coordinates:[[...e.points,e.points[0]]]}),note=$('editNote').value;
-  if(e.session)await registryRequest('POST',{revision:e.revision,feature:e.feature,action:'edit_geometry',draft,note});
+  const action=e.manual?(e.recordId?'edit_manual':'create_manual'):'edit_geometry';
+  if(e.session)await registryRequest('POST',{revision:e.revision,feature:e.feature,action,recordId:e.recordId,draft,note});
   else{
    if(!navigator.locks)throw Error('Требуется Web Locks.');
-   await navigator.locks.request(REGISTRY_KEY,()=>{const s=loadRegistry(localStorage);if(JSON.stringify(s)!==JSON.stringify(e.localState))throw Error('Реестр изменился.');persistRegistry(localStorage,reviewBuilding(s,e.feature,{action:'edit_geometry',draft,note,id:crypto.randomUUID()}));refreshRegistry()});
+   await navigator.locks.request(REGISTRY_KEY,()=>{const s=loadRegistry(localStorage);if(JSON.stringify(s)!==JSON.stringify(e.localState))throw Error('Реестр изменился.');const opts={action,draft,note,id:crypto.randomUUID(),recordId:e.recordId};persistRegistry(localStorage,e.manual?reviewManualBuilding(s,opts):reviewBuilding(s,e.feature,opts));refreshRegistry()});
   }
   cancelEdit();$('registryStatus').textContent+=' · Пользовательский контур сохранён.';
  }catch(err){$('editStatus').textContent=err.message}

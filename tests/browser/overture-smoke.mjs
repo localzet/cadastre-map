@@ -134,6 +134,17 @@ try {
  await page.locator('#dataRefresh').click();
  await page.waitForFunction(()=>document.querySelector('#dataStatus')?.textContent.includes('ГИС ЖКХ: индекс отсутствует'));
  console.log('Manual geometry revision, missing housing index and data status verified.');
+ await page.locator('#manualNew').click();
+ await page.locator('#editPanel').waitFor({state:'visible'});
+ const b3=await page.locator('#map').boundingBox();
+ for(const [x,y] of [[-60,-60],[-30,-60],[-30,-30],[-60,-30]])await page.mouse.click(b3.x+b3.width/2+x,b3.y+b3.height/2+y);
+ await page.locator('#editNote').fill('Независимое тестовое наблюдение');
+ await page.locator('#editSave').click();
+ await page.locator('#editPanel').waitFor({state:'hidden'});
+ const manual=await page.evaluate(()=>JSON.parse(localStorage.getItem('cadastre-map.operator-registry.v1')).records.find(r=>r.kind==='manual'));
+ assert.equal(manual.accepted,null);assert.equal(manual.history[0].action,'create_manual');
+ console.log('Standalone manual building verified; no cadastral identity assigned.');
+
 
 
  await page.locator('#clear').click();
