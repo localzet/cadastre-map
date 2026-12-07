@@ -1,0 +1,52 @@
+name: Build Overture 61 index
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Pilot center or full regional bounding rectangle'
+        type: choice
+        options: [pilot, region]
+        default: pilot
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/import_overture.py'
+      - '.github/workflows/overture.yml'
+permissions:
+  contents: read
+concurrency:
+  group: overture-61-index
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: refs/heads/main
+          fetch-depth: 1
+          persist-credentials: false
+      - run: python3 -m pip install duckdb==1.4.3
+      - name: Fetch original GeoParquet buildings
+        env:
+          SCOPE: ${{ inputs.scope || 'pilot' }}
+        run: python3 scripts/import_overture.py --scope "$SCOPE"
+      - name: Verify spatial index
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          db=sqlite3.connect('file:data/overture61.sqlite?mode=ro',uri=True)
+          print(db.execute('SELECT * FROM metadata').fetchall())
+          assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+          assert db.execute('SELECT count(*) FROM buildings').fetchone()[0]>0
+          assert db.execute('SELECT count(*) FROM buildings').fetchone()==db.execute('SELECT count(*) FROM spatial').fetchone()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overture61-sqlite
+          path: data/overture61.sqlite
+          if-no-files-found: error
+          retention-days: 7

@@ -4,7 +4,7 @@ const clipping=globalThis.polygonClipping;
 const maxVertices=3000;
 export function isFactualBuilding(f){
  const p=factualProperties(f);
- return p._source==='osm'&&p.building&&p.building!=='no'&&!p['building:part']&&p._geometry!=='display_tile_fragment'&&['Polygon','MultiPolygon'].includes(f.geometry?.type);
+ return ['Polygon','MultiPolygon'].includes(f.geometry?.type)&&((p._source==='osm'&&p.building&&p.building!=='no'&&!p['building:part']&&p._geometry!=='display_tile_fragment')||(p._source==='overture'&&p._geometry==='full_geoparquet'&&typeof f.id==='string'&&!!p._release));
 }
 export function cadastralId(f){
  const p=f.properties||{},o=p.options||{};

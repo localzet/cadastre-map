@@ -77,17 +77,17 @@ $('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();co
 function showGeometryCandidates(f,box){
  box.replaceChildren();
  const r=compareBuilding(f,[...stored.values()]);
- const labels={unsupported:'Нужен полный контур здания OSM.',invalid_geometry:'Геометрия не подходит для сравнения.',limit:'Слишком много объектов. Очистите данные и загрузите меньшую область.',no_cadastre_loaded:'Нет загруженных полигонов зданий ЕГРН. Включите слой зданий и нажмите ЕГРН: объекты в видимой области.',no_overlap:'Пересечений среди загруженных зданий ЕГРН не найдено. Это не означает отсутствия записи.',strong_candidate:'Сильный геометрический кандидат, не подтверждённая привязка.',ambiguous:'Несколько возможных совпадений; необходима проверка.',weak_candidate:'Слабое совпадение; необходима проверка.'};
+ const labels={unsupported:'Нужен полный контур здания OSM или Overture.',invalid_geometry:'Геометрия не подходит для сравнения.',limit:'Слишком много объектов. Очистите данные и загрузите меньшую область.',no_cadastre_loaded:'Нет загруженных полигонов зданий ЕГРН. Включите слой зданий и нажмите ЕГРН: объекты в видимой области.',no_overlap:'Пересечений среди загруженных зданий ЕГРН не найдено. Это не означает отсутствия записи.',strong_candidate:'Сильный геометрический кандидат, не подтверждённая привязка.',ambiguous:'Несколько возможных совпадений; необходима проверка.',weak_candidate:'Слабое совпадение; необходима проверка.'};
  const head=document.createElement('p');head.textContent=labels[r.status];box.append(head);
  for(const c of r.candidates){
-  const line=document.createElement('p');line.textContent=c.id+' · IoU '+Math.round(c.iou*100)+'% · покрытие OSM '+Math.round(c.coverageFactual*100)+'% · покрытие ЕГРН '+Math.round(c.coverageCadastre*100)+'% ';
+  const line=document.createElement('p');line.textContent=c.id+' · IoU '+Math.round(c.iou*100)+'% · покрытие фактического контура '+Math.round(c.coverageFactual*100)+'% · покрытие ЕГРН '+Math.round(c.coverageCadastre*100)+'% ';
   const b=document.createElement('button');b.type='button';b.textContent='Показать контур ЕГРН';b.onclick=()=>{const bounds=L.geoJSON(c.feature).getBounds();map.fitBounds(bounds,{maxZoom:19,padding:[50,50]})};line.append(b);box.append(line);
  }
  if(r.skipped||r.truncated)box.append(document.createTextNode(' Пропущено сложных геометрий: '+r.skipped+(r.truncated?'; показаны первые 10 кандидатов.':'.')));
 }
 function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
 function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
-const colors={nspd:'#eead38',osm:'#4acaff',wfs:'#a88fff',import:'#60d995'};
+const colors={nspd:'#eead38',osm:'#4acaff',overture:'#bb78f7',wfs:'#a88fff',import:'#60d995'};
 const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
 
 // Overture is a display layer, deliberately excluded from the full-geometry store/export.
@@ -199,6 +199,16 @@ $('area').onclick=()=>run(async signal=>{
  }}
  status('НСПД: получено '+total+' записей до дедупликации; без геометрии/ошибочных '+omitted+'; ограниченных областей '+uncertain+'. Серверная полнота не подтверждена.');
 });
+$('overtureFull').onclick=()=>run(async signal=>{
+ if(root===direct)throw Error('Подключите шлюз с полным индексом Overture.');
+ if(map.getZoom()<16)throw Error('Приблизьте карту до z16 или выше.');
+ status('Overture: загрузка полных контуров…');
+ const data=await json(params(root+'/api/overture/buildings',{bbox:bbox().join(',')}),signal);
+ if(data.type!=='FeatureCollection'||typeof data.release!=='string')throw Error('Неизвестный ответ индекса Overture.');
+ const r=extractFeatures(data,4326,'overture');
+ const features=r.features.filter(f=>f.properties._geometry==='full_geoparquet'&&f.properties._release===data.release&&isFactualBuilding(f));
+ add(features);status('Overture '+data.release+': '+features.length+' полных контуров; '+(r.rawCount-features.length)+' пропущено.');
+},'Overture GeoParquet');
 $('osm').onclick=()=>run(async signal=>{
  if(map.getZoom()<15)throw Error('Приблизьте карту до z15 или выше.');const [w,s,e,n]=bbox();if((e-w)*(n-s)>.035)throw Error('Уменьшите область запроса.');
  status('OSM Overpass: загрузка зданий…');const b=[s,w,n,e].join(','),q='[out:json][timeout:25];(way["building"]('+b+');relation["building"]('+b+');way["building:part"]('+b+');relation["building:part"]('+b+'););out body;>;out skel qt;';
