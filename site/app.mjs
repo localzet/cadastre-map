@@ -57,7 +57,7 @@ const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#
 // Overture is a display layer, deliberately excluded from the full-geometry store/export.
 // It is fetched independently of NSPD and Overpass; failed tiles never imply missing buildings.
 const overtureLayer=L.geoJSON(null,{
- attribution:'© <a href="https://overturemaps.org/">Overture Maps Foundation</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+ attribution:'© <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation (ODbL)</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
  style:{color:'#bb78f7',weight:2,fillOpacity:.16,bubblingMouseEvents:false},
  onEachFeature:(f,l)=>l.bindPopup(()=>popup(f))
 });

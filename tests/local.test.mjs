@@ -6,7 +6,7 @@ test('same-origin frontend and health endpoint',async t=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const base='http://127.0.0.1:'+server.address().port;
- const page=await fetch(base+'/');assert.equal(page.status,200);assert.match(await page.text(),/CADASTRE/);
+ const page=await fetch(base+'/');assert.equal(page.status,200);const html=await page.text();assert.match(html,/CADASTRE/);assert.match(html,/Ростовская область/);assert.match(html,/id="overture"/);
  // Module scripts send an Origin header, including same-origin module requests.
  const js=await fetch(base+'/app.mjs',{headers:{Origin:base}});assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);assert.equal(js.headers.get('access-control-allow-origin'),'*');
  const external='http://localhost:8081';
