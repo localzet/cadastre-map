@@ -14,10 +14,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Checkout main (SHA-256 object format)
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
-          ref: main
+          ref: refs/heads/main
           fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
