@@ -1,3 +1,4 @@
+import {compareBuilding,isFactualBuilding} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
 import {DEFAULT_GATEWAY} from './config.mjs';
@@ -73,7 +74,18 @@ async function lookupGar(query,container){
  }catch(e){if(!c.signal.aborted)container.textContent='ГАР: '+(e.message||'ошибка загрузки')}
 }
 $('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();const query=id?{id}:{city:$('garCity').value,street:$('garStreet').value,house:$('garHouse').value};lookupGar(query,$('garResult'))};
-function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function showGeometryCandidates(f,box){
+ box.replaceChildren();
+ const r=compareBuilding(f,[...stored.values()]);
+ const labels={unsupported:'Нужен полный контур здания OSM.',invalid_geometry:'Геометрия не подходит для сравнения.',limit:'Слишком много объектов. Очистите данные и загрузите меньшую область.',no_cadastre_loaded:'Нет загруженных полигонов зданий ЕГРН. Включите слой зданий и нажмите ЕГРН: объекты в видимой области.',no_overlap:'Пересечений среди загруженных зданий ЕГРН не найдено. Это не означает отсутствия записи.',strong_candidate:'Сильный геометрический кандидат, не подтверждённая привязка.',ambiguous:'Несколько возможных совпадений; необходима проверка.',weak_candidate:'Слабое совпадение; необходима проверка.'};
+ const head=document.createElement('p');head.textContent=labels[r.status];box.append(head);
+ for(const c of r.candidates){
+  const line=document.createElement('p');line.textContent=c.id+' · IoU '+Math.round(c.iou*100)+'% · покрытие OSM '+Math.round(c.coverageFactual*100)+'% · покрытие ЕГРН '+Math.round(c.coverageCadastre*100)+'% ';
+  const b=document.createElement('button');b.type='button';b.textContent='Показать контур ЕГРН';b.onclick=()=>{const bounds=L.geoJSON(c.feature).getBounds();map.fitBounds(bounds,{maxZoom:19,padding:[50,50]})};line.append(b);box.append(line);
+ }
+ if(r.skipped||r.truncated)box.append(document.createTextNode(' Пропущено сложных геометрий: '+r.skipped+(r.truncated?'; показаны первые 10 кандидатов.':'.')));
+}
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}if(isFactualBuilding(f)){const b=document.createElement('button'),result=document.createElement('div');b.type='button';b.textContent='Сопоставить с загруженными зданиями ЕГРН';b.onclick=()=>showGeometryCandidates(f,result);box.append(b,result)}const cadastral=values.cad_num||values.cadastral_number,street=values['addr:street'],house=values['addr:housenumber'],fias=values['ref:fias']||values['addr:fias'];const garQuery=p._source==='nspd'&&typeof cadastral==='string'&&cadastral.startsWith('61:')?{id:cadastral}:typeof fias==='string'?{id:fias}:street&&house?{street,house,city:values['addr:city']||''}:null;if(garQuery){const result=document.createElement('div'),button=document.createElement('button');button.type='button';button.textContent='Сверить адрес с ГАР';button.onclick=()=>lookupGar(garQuery,result);box.append(button,result)}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
 function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',wfs:'#a88fff',import:'#60d995'};
 const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
@@ -133,7 +145,7 @@ async function loadOverture(){
   await Promise.all(Array.from({length:Math.min(4,tiles.length)},worker));
   if(c.signal.aborted)return;
   if(failed===tiles.length)throw Error('Не удалось прочитать тайлы. Проверьте сеть и CORS.');
-  overtureLayer.clearLayers();overtureLayer.addData(featureCollection(features));
+  overtureLayer.clearLayers();overtureLayer.addData(featureCollection(features));vectors.bringToFront();
   overtureStatus('Overture '+OVERTURE_RELEASE+': '+features.length+' фрагментов; '+failed+' ошибок тайлов, '+omitted+' пропусков. Покрытие не гарантировано.');
  }catch(e){if(!c.signal.aborted)overtureStatus('Overture недоступен: '+(e.message||'ошибка загрузки')+'. Предыдущие данные сохранены.')}
  finally{if(overtureAbort===c)overtureAbort=null}
@@ -181,7 +193,7 @@ $('area').onclick=()=>run(async signal=>{
  if(++requests>20){status('Достигнут бюджет 20 запросов. Данные частичные; уменьшите область.');return}
  const item=queue.shift();status('НСПД · '+d.name+' · запрос '+requests+' · объектов '+total);if(requests>1)await delay(1100,signal);
  let data;try{data=await json(root+'/api/geoportal/v1/intersects?typeIntersect=fullObject',signal,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(nspdBody(item.bounds,d.category))})}catch(e){if([413,422].includes(e.code)&&item.depth<3){queue.unshift(...splitBounds(item.bounds).map(bounds=>({bounds,depth:item.depth+1})));continue}throw e}
- const r=extractFeatures(data);add(r.features);total+=r.features.length;omitted+=r.omitted;
+ const r=extractFeatures(data);for(const f of r.features)f.properties._category=d.category;add(r.features);total+=r.features.length;omitted+=r.omitted;
  const limited=!!(data.exceededTransferLimit||data.data?.exceededTransferLimit||data.truncated||data.data?.truncated);
  if(limited&&item.depth<3)queue.unshift(...splitBounds(item.bounds).map(bounds=>({bounds,depth:item.depth+1})));else if(limited)uncertain++;
  }}
