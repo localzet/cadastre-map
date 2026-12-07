@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {project,unproject,validBounds,nspdBody,extractFeatures,key,splitBounds,wmsInfo} from '../site/core.mjs';
+test('CRS roundtrip including eastern Russia',()=>{for(const p of [[37.62,55.75],[39.7,47.2],[131.9,43.1],[179,65]]){const q=unproject(project(p));assert.ok(Math.abs(q[0]-p[0])<1e-8);assert.ok(Math.abs(q[1]-p[1])<1e-8)}});
+test('bounds and contour closure',()=>{assert.ok(validBounds([37,55,38,56]));assert.ok(!validBounds([179,55,-179,56]));const b=nspdBody([37,55,38,56],36369);const ring=b.geom.features[0].geometry.coordinates[0];assert.deepEqual(ring[0],ring[4]);assert.equal(b.categories[0].id,36369);assert.equal(splitBounds([0,0,2,2]).length,4)});
+test('normalize coordinates, preserve source, omit missing geometry',()=>{const feature={type:'Feature',id:4,geometry:{type:'Point',coordinates:project([37,55])},properties:{category:36368}};const r=extractFeatures({data:{features:[feature,{type:'Feature',geometry:null}]} });assert.equal(r.omitted,1);assert.ok(Math.abs(r.features[0].geometry.coordinates[0]-37)<1e-8);assert.equal(r.features[0].properties._source,'nspd');assert.notEqual(key(r.features[0]),key({...r.features[0],properties:{...r.features[0].properties,_source:'osm'}}))});
+test('malformed response is not empty success',()=>assert.throws(()=>extractFeatures({error:'denied'})));
+test('WMS coordinate order and pixel parameters',()=>{const u=new URL(wmsInfo('https://example.com/wms',36048,[1,2,3,4],100,200,12,34));assert.equal(u.searchParams.get('BBOX'),'1,2,3,4');assert.equal(u.searchParams.get('I'),'12');assert.equal(u.searchParams.get('CRS'),'EPSG:3857')});

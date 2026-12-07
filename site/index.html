@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cadastre Map — пространственные данные</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="./style.css"></head><body>
+<header><strong>CADASTRE<span> / MAP</span></strong><small>Независимая ГИС · EPSG:3857</small><button id="toggle" aria-controls="panel" aria-expanded="true">Слои / инструменты</button></header>
+<main><aside id="panel"><h2>Навигация</h2><form id="search"><label for="query">Кадастровый номер или широта, долгота</label><div class="line"><input id="query" placeholder="77:01:0001001:1" required><button>Найти</button></div></form>
+<div class="line"><button id="locate">Моё положение</button><button id="share">Ссылка</button></div>
+<h2>Подложка</h2><select id="base"><option value="osm">OpenStreetMap</option><option value="esri">Esri World Imagery</option><option value="none">Без подложки</option></select>
+<h2>НСПД / ЕГРН <small>WMS</small></h2><div id="layers"></div><label>Прозрачность слоёв <input id="opacity" type="range" min="0" max="1" value=".8" step=".05"></label>
+<p class="hint">Приблизьте карту до квартала. WMS отображает опубликованные контуры без опроса сеткой; доступность зависит от НСПД.</p>
+<h2>Векторные данные</h2><button id="area">ЕГРН: объекты в видимой области</button><button id="osm">OSM: здания и сооружения</button><div class="line"><button id="cancel">Отменить</button><button id="clear">Очистить</button></div>
+<label class="file">Импорт GeoJSON <input type="file" id="file" accept=".json,.geojson,application/geo+json"></label><button id="export">Экспорт GeoJSON</button>
+<h2>Дополнительный WFS</h2><details><summary>Подключить разрешённый источник</summary><form id="wfs"><label>HTTPS URL WFS 2.0<input id="wfsUrl" type="url" placeholder="https://…/wfs" required></label><label>TypeName<input id="wfsType" placeholder="namespace:layer" required></label><button>Загрузить область</button></form></details>
+<h2>Диагностика</h2><div id="status" role="status" aria-live="polite">Готово. Выберите область карты.</div><div id="count">Векторных объектов: 0</div><p class="hint">Пустой ответ не доказывает отсутствие объектов. OSM не является ЕГРН. Карта не заменяет официальную выписку.</p><a href="https://nspd.gov.ru/map" target="_blank" rel="noopener">Официальная карта НСПД ↗</a></aside>
+<section id="mapwrap"><div id="map" aria-label="Интерактивная карта"></div><div id="coords"></div></section></main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script><script src="https://unpkg.com/osmtogeojson@3.0.0-beta.5/osmtogeojson.js"></script><script type="module" src="./app.mjs"></script></body></html>
