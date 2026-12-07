@@ -13,6 +13,7 @@ const assets=new Map([
  ['/',['index.html','text/html']],['/index.html',['index.html','text/html']],
  ['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],
  ['/matching.mjs',['matching.mjs','text/javascript']],
+ ['/cadastre-import.mjs',['cadastre-import.mjs','text/javascript']],
  ['/registry.mjs',['registry.mjs','text/javascript']],
  ['/geometry-edit.mjs',['geometry-edit.mjs','text/javascript']],
  ['/vendor/polygon-clipping-0.15.7.mjs',['vendor/polygon-clipping-0.15.7.mjs','text/javascript']],

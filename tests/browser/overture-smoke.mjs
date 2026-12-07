@@ -144,6 +144,23 @@ try {
  const manual=await page.evaluate(()=>JSON.parse(localStorage.getItem('cadastre-map.operator-registry.v1')).records.find(r=>r.kind==='manual'));
  assert.equal(manual.accepted,null);assert.equal(manual.history[0].action,'create_manual');
  console.log('Standalone manual building verified; no cadastral identity assigned.');
+ // Offline basis is explicitly selected; identical live and imported numbers are not mixed.
+ await page.locator('#cadastreSnapshot').locator('..').locator('summary').click();
+ await page.locator('#cadastreLabel').fill('Контролируемая тестовая выгрузка');
+ await page.locator('#cadastreDate').fill('2026-12-01');
+ await page.locator('#cadastreFile').setInputFiles({name:'fixture.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify({type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Polygon',coordinates:[ring]},properties:{object_type:'building',cad_num:'61:44:0000001:1'}}]}))});
+ await page.locator('#cadastreSnapshot button').click();
+ await page.waitForFunction(()=>document.querySelector('#cadastreMode').value==='cadastre_import'&&document.querySelector('#status').textContent.includes('SHA-256'));
+ await page.locator('#comparison').click();
+ await page.waitForFunction(()=>document.querySelector('#comparisonStatus').textContent.includes('сильных кандидатов: 1'));
+ const [offlineDownload]=await Promise.all([page.waitForEvent('download'),page.locator('#comparisonExport').click()]);
+ const offlineChunks=[];for await(const chunk of await offlineDownload.createReadStream())offlineChunks.push(chunk);
+ const offline=JSON.parse(Buffer.concat(offlineChunks).toString('utf8'));
+ assert.equal(offline.metadata.cadastreMode,'cadastre_import');
+ assert.equal(offline.features[0].properties.candidates[0].evidence[0].cadastre.source,'cadastre_import');
+ assert.match(offline.features[0].properties.candidates[0].evidence[0].cadastre.snapshot.sha256,/^[a-f0-9]{64}$/);
+ console.log('Offline cadastral snapshot basis and provenance verified.');
+
 
 
 

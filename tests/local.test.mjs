@@ -17,7 +17,7 @@ test('same-origin frontend and health endpoint',async t=>{
  });
  assert.equal(forwarded.status,200);assert.equal(forwarded.origin,'*');
  assert.equal((await fetch(base+'/health',{headers:{Origin:base}})).status,200);
- for(const path of ['/','/app.mjs','/core.mjs','/matching.mjs','/registry.mjs','/geometry-edit.mjs','/vendor/polygon-clipping-0.15.7.mjs','/vendor/polygon-clipping-LICENSE.txt','/config.mjs','/style.css','/favicon.svg','/vendor/osmtogeojson-3.0.0-beta.5.js','/vendor/osmtogeojson-LICENSE.txt']){
+ for(const path of ['/','/app.mjs','/core.mjs','/matching.mjs','/cadastre-import.mjs','/registry.mjs','/geometry-edit.mjs','/vendor/polygon-clipping-0.15.7.mjs','/vendor/polygon-clipping-LICENSE.txt','/config.mjs','/style.css','/favicon.svg','/vendor/osmtogeojson-3.0.0-beta.5.js','/vendor/osmtogeojson-LICENSE.txt']){
   const asset=await fetch(base+path,{headers:{Origin:'http://localhost:9999'}});
   assert.equal(asset.status,200,path);assert.equal(asset.headers.get('access-control-allow-origin'),'*',path);
  }
