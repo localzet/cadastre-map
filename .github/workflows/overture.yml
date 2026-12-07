@@ -20,7 +20,7 @@ concurrency:
 jobs:
   import:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         env:
@@ -32,7 +32,7 @@ jobs:
       - run: python3 -m pip install duckdb==1.4.3
       - name: Fetch original GeoParquet buildings
         env:
-          SCOPE: ${{ inputs.scope || 'pilot' }}
+          SCOPE: ${{ inputs.scope || 'region' }}
         run: python3 scripts/import_overture.py --scope "$SCOPE"
       - name: Verify spatial index
         run: |

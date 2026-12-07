@@ -1,0 +1,11 @@
+# Roadmap: stand → OSS geo-core → Cadastre-Control
+1. Finish cadastre-map stand, including full Overture regional snapshot, GAR import, permitted housing-registry data, operator registry, geometry correction and reproducible deployment. External data access failures are reported, not replaced with fixtures.
+2. Separate OSS Rust geo-core. Freeze geometry fixtures, version algorithm and policy, benchmark native and WASM. No rewrite of the stand until parity.
+3. Evaluate integration into existing Cadastre-Control roof detector MVP separately. Do not modify the MVP during steps 1–2.
+
+## Evidence isolation
+- cadastral: EGRN/NSPD registered geometries, snapshot/availability tracked;
+- cartographic: OSM/Overture, with provider provenance (Overture may derive from OSM or imagery);
+- observation: ML roof detections, image acquisition date, sensor/georeferencing and model version/confidence.
+
+For detection of differences compare raw cadastral geometries directly to independently observed roofs; cartographic layers are optional corroboration, never injected into the cadastral baseline. Roof outline may differ from wall footprint, imagery dates and alignment matter, and absent/failed source is not proof of unregistered construction. Shared core performs geometry, candidate ranking and diagnostics; policy controls which source categories can be paired. No automatic legal conclusion. Review original MVP code and evaluate on labeled data before integration.

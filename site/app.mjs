@@ -11,7 +11,7 @@ let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}cat
 let root=defaultRoot;try{root=gateway(saved)||defaultRoot}catch{}
 const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
 $('gateway').value=root===direct?'':root;
-$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
 
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
@@ -155,20 +155,36 @@ $('overture').onchange=scheduleOverture;
 map.on('movestart',stopOverture);map.on('moveend',scheduleOverture);
 const comparisonColors={strong_candidate:'#16a34a',weak_candidate:'#f59e0b',ambiguous:'#ef4444',no_overlap:'#38bdf8',no_cadastre_loaded:'#94a3b8',limit:'#94a3b8'};
 let comparison=null;
-let registry=null;
+let registry=null,remoteRegistry=null;
+async function registryRequest(method='GET',payload){
+ const session=remoteRegistry;if(!session||session.root!==root)throw Error('Подключите серверный реестр заново.');
+ const response=await fetch(session.root+'/api/registry',{method,headers:{Authorization:'Bearer '+session.token,Accept:'application/json',...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:AbortSignal.timeout(15000),credentials:'omit',redirect:'error'});
+ const result=await response.json();if(!response.ok)throw Error(result.message||'Ошибка сервера');
+ if(remoteRegistry!==session||root!==session.root)throw Error('Сеанс реестра изменился.');
+ session.revision=result.revision;session.operator=result.operator;registry=result.state;
+ $('registryStatus').textContent='Сервер · '+session.operator+' · ревизия '+session.revision+' · групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;
+ $('registryExport').disabled=!registry.records.length;
+}
+$('registryConnect').onsubmit=async e=>{e.preventDefault();const token=$('registryToken').value.trim();$('registryToken').value='';
+ if(root===direct){$('registryStatus').textContent='Сначала подключите собственный шлюз.';return}
+ remoteRegistry={root,token};registry=null;try{await registryRequest()}catch(e){remoteRegistry=null;refreshRegistry();$('registryStatus').textContent='Сервер не подключён: '+e.message+'; используется локальный режим.'}map.closePopup();
+};
+$('registryLocal').onclick=()=>{remoteRegistry=null;refreshRegistry();map.closePopup()};
+$('registryRefresh').onclick=async()=>{if(!remoteRegistry){refreshRegistry();return}try{await registryRequest();map.closePopup()}catch(e){$('registryStatus').textContent=e.message}};
 function refreshRegistry(){
+ if(remoteRegistry)return;
  try{registry=loadRegistry(localStorage);$('registryStatus').textContent='Локальных групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;$('registryExport').disabled=!registry.records.length}
  catch(e){registry=null;$('registryStatus').textContent='Реестр недоступен: '+e.message;$('registryExport').disabled=true}
 }
 refreshRegistry();
-window.addEventListener('storage',e=>{if(e.key===REGISTRY_KEY)refreshRegistry()});
+window.addEventListener('storage',e=>{if(e.key===REGISTRY_KEY&&!remoteRegistry)refreshRegistry()});
 $('registryExport').onclick=()=>{
  if(!registry)return;
  const url=URL.createObjectURL(new Blob([JSON.stringify(registry,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='building-operator-registry.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 function registryControls(f,box){
  box.replaceChildren();
- if(!registry){box.textContent='Локальный реестр недоступен.';return}
+ if(!registry){box.textContent='Реестр недоступен.';return}
  try{
  const found=inspectRegistry(registry,f);
  if(found.status==='identity_conflict'){box.textContent='Конфликт состава источников: '+found.records.join(', ')+'. Требуется отдельное решение о слиянии/разделении.';return}
@@ -180,6 +196,7 @@ function registryControls(f,box){
  function action(label,kind,candidate=null){
   const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{
    try{
+    if(remoteRegistry){await registryRequest('POST',{revision:remoteRegistry.revision,feature:f,action:kind,candidate,note:note.value});registryControls(f,box);return}
     if(!navigator.locks)throw Error('Для безопасной записи требуется HTTPS/localhost и поддержка Web Locks.');
     await navigator.locks.request(REGISTRY_KEY,()=>{
     // Serialize writes and re-read storage while holding an origin-scoped lock.

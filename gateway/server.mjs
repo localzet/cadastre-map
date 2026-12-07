@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {garLookup} from './gar.mjs';
+import {createRegistryService} from './registry.mjs';
 import {overtureLookup} from './overture.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -167,7 +168,7 @@ function cors(req,res){
  if(origin&&!origins.has(origin)&&!localSameOrigin)return false;
  if(origin)res.setHeader('Access-Control-Allow-Origin',origin);
  res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
- res.setHeader('Access-Control-Allow-Headers','Content-Type, Accept');
+ res.setHeader('Access-Control-Allow-Headers','Content-Type, Accept, Authorization');
  res.setHeader('Access-Control-Expose-Headers','X-Request-Id, X-Gateway-Operation, X-Upstream-Status, X-Upstream-Content-Type, X-Upstream-Retry-After, X-Upstream-Attempt-Count, X-Cadastre-Cache, Retry-After');
  res.setHeader('Access-Control-Max-Age','600');
  return true;
@@ -211,6 +212,7 @@ function canonicalCacheKey(target,base){
 }
 export function createGatewayServer({
  upstreamBase=host,fetchImpl=globalThis.fetch,garPath=process.env.GAR_DB_PATH||resolve('data/gar61.sqlite'),overturePath=process.env.OVERTURE_DB_PATH||resolve('data/overture61.sqlite'),
+ registryPath=process.env.REGISTRY_DB_PATH||resolve('registry/reviews.sqlite'),registryOperators=JSON.parse(process.env.REGISTRY_OPERATORS||'{}'),
  minIntervalMs=envInt('NSPD_MIN_INTERVAL_MS',500,0,60000),
  maxConcurrent=envInt('NSPD_MAX_CONCURRENT',2,1,8),
  maxQueue=envInt('NSPD_MAX_QUEUE',200,1,2000),
@@ -218,6 +220,7 @@ export function createGatewayServer({
  cacheMaxBytes=envInt('NSPD_WMS_CACHE_MAX_BYTES',64*1024*1024,0,512*1024*1024),
  retryAfterDefaultMs=envInt('NSPD_RETRY_AFTER_DEFAULT_MS',5000,1000,600000)
 }={}){
+ const registry=createRegistryService({path:registryPath,operators:registryOperators});
  const base=upstreamBase.replace(/\/$/,'');
  const scheduler=createUpstreamScheduler({minIntervalMs,maxConcurrent,maxQueue});
  const cache=new Map();let cacheBytes=0;
@@ -247,6 +250,19 @@ export function createGatewayServer({
    return send(res,200,'Gateway ready; upstream not tested',{'X-Upstream-Queue':String(stats.queued),'X-Upstream-Active':String(stats.active)});
   }
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+  if(url.pathname==='/api/registry'){
+   if(!registry.enabled)return send(res,503,'Серверный реестр не настроен.');
+   const operator=registry.authenticate(req.headers.authorization);
+   if(!operator)return send(res,401,'Требуется токен оператора.');
+   if(url.search)return send(res,400,'Query parameters not supported');
+   let payload;
+   if(req.method==='POST'){
+    if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,'JSON expected');
+    try{payload=JSON.parse((await body(req)).toString('utf8'))}catch{return send(res,400,'Invalid or oversized JSON body')}
+   }
+   const result=registry.handle(req.method,operator,payload);
+   return send(res,result.status,result.message,{},result.data);
+  }
   if(url.pathname==='/api/overture/buildings'&&req.method==='GET'){
    const result=overtureLookup(overturePath,url.searchParams);
    return send(res,result.status,result.message,{},result.data);

@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {createGatewayServer} from '../gateway/server.mjs';
+test('authenticated persistent registry rejects stale revision and anonymous writes',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'registry-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const token='a'.repeat(64),hash=createHash('sha256').update(token).digest('hex');
+ const {server}=createGatewayServer({registryPath:join(dir,'r.sqlite'),registryOperators:{alice:hash}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const url='http://127.0.0.1:'+server.address().port+'/api/registry',headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+ const feature={type:'Feature',geometry:{type:'Polygon',coordinates:[[[39,47],[39.001,47],[39.001,47.001],[39,47]]]},properties:{_source:'comparison',status:'strong_candidate',sources:[{source:'osm',id:'way/1'}],geometrySource:{source:'osm',id:'way/1'},candidates:[{id:'61:44:0000001:1',iou:1,evidence:[]}]}};
+ const write=(revision,action,candidate=null,note='')=>fetch(url,{method:'POST',headers,body:JSON.stringify({revision,feature,action,candidate,note})});
+ assert.equal((await fetch(url)).status,401);
+ assert.equal((await fetch(url,{headers:{Authorization:'Bearer '+'b'.repeat(64)}})).status,401);
+ assert.equal((await fetch(url,{headers:{...headers,Origin:'https://example.invalid'}})).status,403);
+ assert.equal((await fetch(url,{headers}).then(r=>r.json())).revision,0);
+ const result=await write(0,'register');assert.equal(result.status,200);const data=await result.json();assert.equal(data.revision,1);const id=data.state.records[0].id;
+ assert.equal((await write(0,'accept','61:44:0000001:1','verified')).status,409);
+ const accepted=await write(1,'accept','61:44:0000001:1','verified');assert.equal(accepted.status,200);
+ const snapshot=await fetch(url,{headers}).then(r=>r.json());assert.equal(snapshot.revision,2);assert.equal(snapshot.state.records[0].id,id);assert.equal(snapshot.state.records[0].history.at(-1).operator,'alice');assert.equal(snapshot.state.records[0].history.at(-1).evidenceOrigin,'operator_client_submission');
+});
