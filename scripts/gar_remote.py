@@ -5,9 +5,12 @@ import json
 import re
 import time
 import urllib.request
+import urllib.error
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 METADATA_URL = "https://fias.nalog.ru/WebServices/Public/GetLastDownloadFileInfo"
+CATALOG_URL = "https://www.nalog.gov.ru/opendata/7707329152-fias/"
 BLOCK = 16 * 1024 * 1024
 MAX_BYTES = 3 * 1024**3
 MAX_READ = 128 * 1024**2
@@ -15,10 +18,18 @@ MAX_REQUESTS = 256
 
 def archive_date(url):
     u = urlsplit(url)
-    m = re.fullmatch(r"/downloads/(\d{4})\.(\d{2})\.(\d{2})/gar_xml\.zip", u.path, re.I)
-    if u.scheme != "https" or u.netloc.lower() != "fias-file.nalog.ru" or u.query or u.fragment or not m:
+    if u.scheme != "https" or u.query or u.fragment:
         raise ValueError("Expected official HTTPS full GAR ZIP URL from FNS")
-    return dt.date(*map(int, m.groups())).isoformat()
+    if u.netloc.lower() == "fias-file.nalog.ru":
+        m = re.fullmatch(r"/downloads/(\d{4})\.(\d{2})\.(\d{2})/gar_xml\.zip", u.path, re.I)
+        if m:
+            return dt.date(*map(int, m.groups())).isoformat()
+    if u.netloc.lower() == "fias.nalog.ru":
+        m = re.fullmatch(r"/opendata/7707329152-fias/data-(\d{2})(\d{2})(\d{4})-structure-\d{8}\.zip", u.path, re.I)
+        if m:
+            day,month,year=map(int,m.groups())
+            return dt.date(year,month,day).isoformat()
+    raise ValueError("Expected official HTTPS full GAR ZIP URL from FNS")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -27,14 +38,45 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def opener():
     return urllib.request.build_opener(NoRedirect()).open
 
-def latest():
-    with opener()(urllib.request.Request(METADATA_URL, headers={"Accept": "application/json"}), timeout=30) as r:
-        raw = r.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024:
-        raise ValueError("FNS metadata exceeds limit")
-    data = json.loads(raw)
-    url = data["GarXMLFullURL"]
-    return url, archive_date(url)
+class CatalogLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.archives = []
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = dict(attrs).get("href", "")
+        try:
+            date = archive_date(href)
+        except (ValueError, TypeError):
+            return
+        if date <= dt.date.today().isoformat():
+            self.archives.append((date, href))
+
+def catalog_latest(raw):
+    parser = CatalogLinks()
+    parser.feed(raw.decode("utf-8"))
+    if not parser.archives:
+        raise ValueError("FNS catalog has no recognized official archive links")
+    date, url = max(parser.archives)
+    return url, date
+
+def latest(open_url=None):
+    get = open_url or opener()
+    try:
+        with get(urllib.request.Request(METADATA_URL, headers={"Accept": "application/json"}), timeout=30) as r:
+            raw = r.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("FNS metadata exceeds limit")
+        url = json.loads(raw)["GarXMLFullURL"]
+        return url, archive_date(url)
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:
+        print("FNS metadata unavailable; checking official open-data catalog:", type(error).__name__, flush=True)
+    with get(urllib.request.Request(CATALOG_URL, headers={"Accept": "text/html"}), timeout=30) as r:
+        raw = r.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("FNS catalog exceeds limit")
+    return catalog_latest(raw)
 
 class RemoteZip(io.RawIOBase):
     def __init__(self, url, *, open_url=None, block=BLOCK, max_bytes=MAX_BYTES, interval=1):
