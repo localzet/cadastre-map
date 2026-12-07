@@ -42,7 +42,7 @@ async function refreshDataStatus(){
   for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+s.snapshotDate:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
  }catch(e){if(!c.signal.aborted){box.textContent='Диагностика шлюза: '+e.message;for(const key of ['gar','housing'])$(key+'Availability').textContent='Не удалось проверить источник; поиск можно повторить.';}}
 }
-$('dataRefresh').onclick=refreshDataStatus;refreshDataStatus();
+$('dataRefresh').onclick=()=>{garController?.abort();housingController?.abort();$('garResult').replaceChildren();$('housingResult').replaceChildren();refreshDataStatus()};refreshDataStatus();
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
@@ -213,6 +213,7 @@ async function registryRequest(method='GET',payload){
 }
 $('registryConnect').onsubmit=async e=>{e.preventDefault();const token=$('registryToken').value.trim();$('registryToken').value='';
  if(root===direct){$('registryStatus').textContent='Сначала подключите собственный шлюз.';return}
+ const target=new URL(root);if(!window.isSecureContext||target.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(target.hostname)){$('registryStatus').textContent='Для передачи токена требуется HTTPS или локальный loopback.';return}
  cancelEdit();remoteRegistry={root,token};registry=null;try{await registryRequest()}catch(e){remoteRegistry=null;refreshRegistry();$('registryStatus').textContent='Сервер не подключён: '+e.message+'; используется локальный режим.'}map.closePopup();
 };
 $('registryLocal').onclick=()=>{cancelEdit();remoteRegistry=null;refreshRegistry();map.closePopup()};

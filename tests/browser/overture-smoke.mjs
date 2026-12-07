@@ -146,9 +146,15 @@ try {
  await page.locator('#garId').fill('61:44:0000001:1');
  await page.locator('#garForm button').click();
  await page.waitForFunction(()=>document.querySelector('#garResult')?.textContent.includes('Тестовая улица, 42'));
+ await page.unroute('**/api/gar/lookup?*');
+ await page.route('**/api/gar/lookup?*',route=>route.fulfill({json:{snapshotDate:'2026-12-01',matchType:'cadastral_number',items:[],truncated:false}}));
+ await page.locator('#garForm button').click();
+ await page.waitForFunction(()=>document.querySelector('#garResult')?.textContent.includes('Совпадений в загруженном индексе нет.'));
  await page.unroute('**/api/data-status');await page.unroute('**/api/housing/lookup?*');await page.unroute('**/api/gar/lookup?*');
  await page.locator('#dataRefresh').click();
  await page.waitForFunction(()=>document.querySelector('#housingForm button').disabled&&document.querySelector('#garForm button').disabled);
+ assert.equal(await page.locator('#housingResult').innerText(),'');
+ assert.equal(await page.locator('#garResult').innerText(),'');
  console.log('Manual geometry revision and source availability transitions verified with controlled lookup fixtures.');
  await page.locator('#manualNew').click();
  await page.locator('#editPanel').waitFor({state:'visible'});
