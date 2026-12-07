@@ -36,7 +36,7 @@ export function extractFeatures(body,defaultCrs=3857,source='nspd'){
  const out=[];let omitted=0;for(const f of list){try{const v=normalizeFeature(f,inherited??defaultCrs,source);if(v)out.push(v);else omitted++}catch{omitted++}}
  return {features:out,omitted,rawCount:list.length};
 }
-export function key(f){const p=f.properties||{},o=p.options||{};return JSON.stringify([p._source,p._category??p.category??p.categoryName??'',o.cad_num??o.cadastral_number??p.cad_num??f.id??p.id??f.geometry]);}
+export function key(f){const p=f.properties||{},o=p.options||{};return JSON.stringify([p._source,p._category??p.category??p.categoryName??'',p._release??'',o.cad_num??o.cadastral_number??p.cad_num??f.id??p.id??f.geometry]);}
 export function nspdBody(bounds,category){return {geom:featureCollection([{type:'Feature',geometry:{type:'Polygon',crs:{type:'name',properties:{name:'EPSG:3857'}},coordinates:[boundsPolygon(bounds).map(project)]},properties:{}}]),categories:[{id:category}]}}
 export function params(url,values){const u=new URL(url);for(const [k,v] of Object.entries(values))u.searchParams.set(k,String(v));return u.toString()}
 export function wmsInfo(url,id,bounds,width,height,i,j){return params(url,{SERVICE:'WMS',VERSION:'1.3.0',REQUEST:'GetFeatureInfo',CRS:'EPSG:3857',BBOX:bounds.join(','),WIDTH:width,HEIGHT:height,I:i,J:j,LAYERS:id,QUERY_LAYERS:id,STYLES:'',FORMAT:'image/png',INFO_FORMAT:'application/json',FEATURE_COUNT:50})}
