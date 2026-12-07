@@ -12,6 +12,7 @@ const assets=new Map([
  ['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],
  ['/matching.mjs',['matching.mjs','text/javascript']],
  ['/registry.mjs',['registry.mjs','text/javascript']],
+ ['/geometry-edit.mjs',['geometry-edit.mjs','text/javascript']],
  ['/vendor/polygon-clipping-0.15.7.mjs',['vendor/polygon-clipping-0.15.7.mjs','text/javascript']],
  ['/vendor/polygon-clipping-LICENSE.txt',['vendor/polygon-clipping-LICENSE.txt','text/plain']],
  ['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']],

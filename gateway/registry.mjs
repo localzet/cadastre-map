@@ -36,7 +36,7 @@ export function createRegistryService({path,operators={}}={}){
     const g=f.geometry,polys=g?.type==='Polygon'?[g.coordinates]:g?.type==='MultiPolygon'?g.coordinates:null;
     let count=0;if(!polys?.length)throw Error('Некорректная геометрия.');
     for(const poly of polys){if(!Array.isArray(poly)||!poly.length)throw Error('Некорректный полигон.');for(const ring of poly){if(!Array.isArray(ring)||ring.length<4)throw Error('Некорректное кольцо.');for(const pt of ring){if(++count>3000||!Array.isArray(pt)||pt.length!==2||!pt.every(Number.isFinite)||Math.abs(pt[0])>180||Math.abs(pt[1])>90)throw Error('Недопустимые координаты.')}if(ring[0][0]!==ring.at(-1)[0]||ring[0][1]!==ring.at(-1)[1])throw Error('Незамкнутое кольцо.')}}
-    next=reviewBuilding(state,f,{action:body.action,candidate:body.candidate,note:body.note,id:randomUUID()});
+    next=reviewBuilding(state,f,{action:body.action,candidate:body.candidate,note:body.note,draft:body.draft,id:randomUUID()});
     const rec=next.records.at(-1);rec.history.at(-1).operator=operator;rec.history.at(-1).evidenceOrigin='operator_client_submission';
    }catch(e){return invalid(422,e.message)}
    const raw=JSON.stringify(next);

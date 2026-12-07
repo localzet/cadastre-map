@@ -1,3 +1,4 @@
+import {validateDraft} from './geometry-edit.mjs';
 // Local operator decisions, not an EGRN register. No shared or automatic writes.
 export const REGISTRY_KEY='cadastre-map.operator-registry.v1';
 export const emptyRegistry=()=>({schema:1,records:[]});
@@ -29,24 +30,26 @@ function evidence(f){
  return {geometry:f.geometry,sources:p.sources,geometrySource:p.geometrySource,status:p.status,
   candidates:p.candidates.map(c=>({id:c.id,iou:c.iou,evidence:c.evidence}))};
 }
-export function reviewBuilding(state,f,{action,candidate=null,note='',id,now=new Date().toISOString()}){
+export function reviewBuilding(state,f,{action,candidate=null,note='',id,draft=null,now=new Date().toISOString()}){
  if(state?.schema!==1||!Array.isArray(state.records))throw Error('Неизвестный формат реестра.');
- if(!['register','accept','reject','revoke'].includes(action))throw Error('Неизвестное действие.');
+ if(!['register','accept','reject','revoke','edit_geometry','reset_geometry'].includes(action))throw Error('Неизвестное действие.');
  if(typeof note!=='string'||note.length>1000)throw Error('Комментарий не длиннее 1000 символов.');
  const found=inspectRegistry(state,f);
  if(found.status==='identity_conflict')throw Error('Состав источников изменился. Автоматическое объединение или разделение запрещено.');
  const old=found.record;
- if(!old&&action==='revoke')throw Error('Нет решения для отзыва.');
+ if(!old&&['revoke','reset_geometry'].includes(action))throw Error('Нет решения для отзыва.');
  if(action==='register'&&old)throw Error('Группа уже зарегистрирована.');
  if(['accept','reject'].includes(action)&&(!cad.test(candidate||'')||!f.properties.candidates.some(c=>c.id===candidate)))throw Error('Номер должен быть среди текущих кандидатов.');
- if(['accept','reject','revoke'].includes(action)&&!note.trim())throw Error('Укажите основание решения.');
+ if(['accept','reject','revoke','edit_geometry','reset_geometry'].includes(action)&&!note.trim())throw Error('Укажите основание решения.');
  if(action==='accept'&&state.records.some(r=>r.id!==old?.id&&r.accepted===candidate))throw Error('Этот номер уже принят для другой группы.');
  if(action==='revoke'&&!old?.accepted)throw Error('Нет принятого кандидата.');
  const accepted=action==='accept'?candidate:action==='revoke'||action==='reject'&&old?.accepted===candidate?null:old?.accepted??null;
  const recordId=old?.id||id;
  if(!uuid.test(recordId||'')||!old&&state.records.some(r=>r.id===recordId))throw Error('Требуется уникальный UUID.');
- const entry={at:now,action,candidate:action==='revoke'?old.accepted:candidate,note:note.trim(),evidence:evidence(f)};
- const record={id:recordId,keys:identity(f),accepted,history:[...(old?.history||[]),entry]};
+ const proposal=action==='edit_geometry'?validateDraft(draft):action==='reset_geometry'?null:old?.draftGeometry??null;
+ if(action==='reset_geometry'&&!old?.draftGeometry)throw Error('Нет пользовательского контура.');
+ const entry={at:now,action,candidate:action==='revoke'?old.accepted:candidate,note:note.trim(),evidence:evidence(f),...(['edit_geometry','reset_geometry'].includes(action)?{draftGeometry:proposal}:{})};
+ const record={id:recordId,keys:identity(f),accepted,draftGeometry:proposal,history:[...(old?.history||[]),entry]};
  return {schema:1,records:[...state.records.filter(r=>r.id!==record.id),record]};
 }
 export function loadRegistry(storage){
