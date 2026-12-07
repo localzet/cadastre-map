@@ -19,6 +19,8 @@ services:
       start_period: 5s
     ports:
       - "127.0.0.1:${CADASTRE_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data:ro
     read_only: true
     cap_drop: [ALL]
     security_opt:
