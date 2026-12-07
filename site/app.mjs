@@ -1,3 +1,4 @@
+import {emptyRegistry,loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,REGISTRY_KEY} from './registry.mjs';
 import {compareBuilding,isFactualBuilding,batchBuildings} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
@@ -154,12 +155,53 @@ $('overture').onchange=scheduleOverture;
 map.on('movestart',stopOverture);map.on('moveend',scheduleOverture);
 const comparisonColors={strong_candidate:'#16a34a',weak_candidate:'#f59e0b',ambiguous:'#ef4444',no_overlap:'#38bdf8',no_cadastre_loaded:'#94a3b8',limit:'#94a3b8'};
 let comparison=null;
+let registry=null;
+function refreshRegistry(){
+ try{registry=loadRegistry(localStorage);$('registryStatus').textContent='Локальных групп: '+registry.records.length+'; принятых оператором: '+registry.records.filter(r=>r.accepted).length;$('registryExport').disabled=!registry.records.length}
+ catch(e){registry=null;$('registryStatus').textContent='Реестр недоступен: '+e.message;$('registryExport').disabled=true}
+}
+refreshRegistry();
+window.addEventListener('storage',e=>{if(e.key===REGISTRY_KEY)refreshRegistry()});
+$('registryExport').onclick=()=>{
+ if(!registry)return;
+ const url=URL.createObjectURL(new Blob([JSON.stringify(registry,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='building-operator-registry.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+function registryControls(f,box){
+ box.replaceChildren();
+ if(!registry){box.textContent='Локальный реестр недоступен.';return}
+ try{
+ const found=inspectRegistry(registry,f);
+ if(found.status==='identity_conflict'){box.textContent='Конфликт состава источников: '+found.records.join(', ')+'. Требуется отдельное решение о слиянии/разделении.';return}
+ const rec=found.record;
+ const status=document.createElement('p');status.textContent=rec?'UUID: '+rec.id+' · '+(found.status==='needs_review'?'данные изменились, требуется повторная проверка':'решение относится к текущим данным')+' · '+(rec.accepted?'принято оператором: '+rec.accepted:'нет принятого номера'):'Группа не зарегистрирована.';box.append(status);
+ const note=document.createElement('textarea');note.placeholder='Основание решения (обязательно для принятия, отклонения и отзыва)';note.maxLength=1000;note.rows=3;
+ const message=document.createElement('p');
+ const buttons=[];
+ function action(label,kind,candidate=null){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{
+   try{
+    // Re-read storage to avoid overwriting changes from another tab.
+    const current=loadRegistry(localStorage);
+    if(JSON.stringify(current)!==JSON.stringify(registry)){refreshRegistry();registryControls(f,box);return}
+    const next=reviewBuilding(current,f,{action:kind,candidate,note:note.value,id:crypto.randomUUID()});
+    persistRegistry(localStorage,next);refreshRegistry();registryControls(f,box);
+   }catch(e){message.textContent=e.message}
+  };buttons.push(b);
+ }
+ if(!rec)action('Зарегистрировать группу','register');
+ for(const c of f.properties.candidates){action('Принять '+c.id,'accept',c.id);action('Отклонить '+c.id,'reject',c.id)}
+ if(rec?.accepted)action('Отозвать принятое решение','revoke');
+ if(rec){const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='История решений ('+rec.history.length+')';details.append(summary);
+ for(const h of rec.history){const p=document.createElement('p');p.textContent=h.at+' · '+h.action+' · '+(h.candidate||'')+' · '+h.note;details.append(p)}box.append(details)}
+ box.append(note,...buttons,message);
+ }catch(e){box.textContent=e.message}
+}
 const comparisonLayer=L.geoJSON(null,{style:f=>({color:comparisonColors[f.properties.status]||'#94a3b8',weight:3,fillOpacity:.22,bubblingMouseEvents:false}),onEachFeature:(f,l)=>{
  l.bindPopup(()=>{const box=document.createElement('div'),p=f.properties;
  const h=document.createElement('strong');h.textContent='Группа контуров · '+p.status;box.append(h);
  for(const s of p.sources){const line=document.createElement('p');line.textContent=s.source+' · '+(s.id||'без идентификатора');box.append(line)}
  for(const c of p.candidates){const line=document.createElement('p');line.textContent='Кандидат ЕГРН '+c.id+' · IoU '+Math.round(c.iou*100)+'%';box.append(line)}
- const note=document.createElement('p');note.textContent='Это результат сравнения загруженных данных, не кадастровая привязка.';box.append(note);return box});
+ const note=document.createElement('p');note.textContent='Это результат сравнения загруженных данных, не кадастровая привязка.';box.append(note);const controls=document.createElement('div');registryControls(f,controls);box.append(controls);return box});
 }}).addTo(map);
 function invalidateComparison(){comparison=null;comparisonLayer.clearLayers();$('comparisonStatus').textContent='Нужно выполнить сравнение.';$('comparisonExport').disabled=true}
 $('comparison').onclick=()=>{
