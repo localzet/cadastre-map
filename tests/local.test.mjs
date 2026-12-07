@@ -8,16 +8,21 @@ test('same-origin frontend and health endpoint',async t=>{
  const base='http://127.0.0.1:'+server.address().port;
  const page=await fetch(base+'/');assert.equal(page.status,200);assert.match(await page.text(),/CADASTRE/);
  // Module scripts send an Origin header, including same-origin module requests.
- const js=await fetch(base+'/app.mjs',{headers:{Origin:base}});assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);assert.equal(js.headers.get('access-control-allow-origin'),base);
+ const js=await fetch(base+'/app.mjs',{headers:{Origin:base}});assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);assert.equal(js.headers.get('access-control-allow-origin'),'*');
  const external='http://localhost:8081';
  const forwarded=await new Promise((resolve,reject)=>{
   http.get(base+'/app.mjs',{headers:{Host:'localhost:8081',Origin:external}},res=>{
    res.resume();res.on('end',()=>resolve({status:res.statusCode,origin:res.headers['access-control-allow-origin']}));
   }).on('error',reject);
  });
- assert.equal(forwarded.status,200);assert.equal(forwarded.origin,external);
+ assert.equal(forwarded.status,200);assert.equal(forwarded.origin,'*');
  assert.equal((await fetch(base+'/health',{headers:{Origin:base}})).status,200);
- assert.equal((await fetch(base+'/app.mjs',{headers:{Origin:'http://localhost:9999'}})).status,403);
+ for(const path of ['/','/app.mjs','/core.mjs','/config.mjs','/style.css','/favicon.svg']){
+  const asset=await fetch(base+path,{headers:{Origin:'http://localhost:9999'}});
+  assert.equal(asset.status,200,path);assert.equal(asset.headers.get('access-control-allow-origin'),'*',path);
+ }
+ assert.equal((await fetch(base+'/favicon.ico')).status,204);
+ assert.equal((await fetch(base+'/health',{headers:{Origin:'https://example.invalid'}})).status,403);
  assert.equal((await fetch(base+'/health').then(r=>r.json())).ok,true);
  assert.equal((await fetch(base+'/.env')).status,404);
  assert.equal((await fetch(base+'/api/geoportal/v1/intersects',{method:'POST',headers:{Origin:'https://example.invalid','Content-Type':'application/json'},body:'{}'})).status,403);

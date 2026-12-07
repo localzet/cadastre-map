@@ -2,13 +2,16 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
-const assets=new Map([['/',['index.html','text/html']],['/index.html',['index.html','text/html']],['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']]]);
+const assets=new Map([['/',['index.html','text/html']],['/index.html',['index.html','text/html']],['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']],['/favicon.svg',['favicon.svg','image/svg+xml']]]);
 
 import {Readable, Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 
 const host='https://nspd.gov.ru';
 const origins=new Set((process.env.ALLOWED_ORIGINS||'https://localzet.github.io').split(',').map(s=>s.trim()).filter(Boolean));
+for(const port of [process.env.PORT||'8080',process.env.CADASTRE_PORT||'']){
+ if(/^\d{1,5}$/.test(port)&&Number(port)>0&&Number(port)<=65535)for(const name of ['localhost','127.0.0.1','[::1]'])origins.add('http://'+name+':'+port);
+}
 const userAgent=process.env.NSPD_USER_AGENT||'CadastreMap/1.0 (+https://github.com/localzet/cadastre-map)';
 const referer=process.env.NSPD_REFERER||'';
 const lang=process.env.NSPD_ACCEPT_LANGUAGE||'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7';
@@ -69,12 +72,14 @@ export function upstreamHeaders(layer,method){
  return h;
 }
 export const server=http.createServer(async(req,res)=>{
- if(!cors(req,res))return send(res,403,'Origin not allowed');
  let url;try{url=new URL(req.url,'http://localhost')}catch{return send(res,400,'Invalid URL')}
  const asset=assets.get(url.pathname);
  if(asset&&['GET','HEAD'].includes(req.method)){
-  try{const data=await readFile(new URL('../site/'+asset[0],import.meta.url));res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});return res.end(req.method==='HEAD'?undefined:data)}catch{return send(res,500,'Frontend asset unavailable')}
+  try{const data=await readFile(new URL('../site/'+asset[0],import.meta.url));res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*'});return res.end(req.method==='HEAD'?undefined:data)}catch{return send(res,500,'Frontend asset unavailable')}
  }
+ if(url.pathname==='/favicon.ico'&&['GET','HEAD'].includes(req.method)){res.writeHead(204);return res.end()}
+ // Public static assets contain no credentials; restrict only the API and health routes.
+ if(!cors(req,res))return send(res,403,'Origin not allowed');
  if(url.pathname==='/health'&&req.method==='GET')return send(res,200,'Gateway ready; upstream not tested');
  if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
  const target=route(url,req.method);
