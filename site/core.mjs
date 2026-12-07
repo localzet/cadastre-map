@@ -41,3 +41,32 @@ export function nspdBody(bounds,category){return {geom:featureCollection([{type:
 export function params(url,values){const u=new URL(url);for(const [k,v] of Object.entries(values))u.searchParams.set(k,String(v));return u.toString()}
 export function wmsInfo(url,id,bounds,width,height,i,j){return params(url,{SERVICE:'WMS',VERSION:'1.3.0',REQUEST:'GetFeatureInfo',CRS:'EPSG:3857',BBOX:bounds.join(','),WIDTH:width,HEIGHT:height,I:i,J:j,LAYERS:id,QUERY_LAYERS:id,STYLES:'',FORMAT:'image/png',INFO_FORMAT:'application/json',FEATURE_COUNT:50})}
 export function splitBounds([w,s,e,n]){const x=(w+e)/2,y=(s+n)/2;return [[w,s,x,y],[x,s,e,y],[w,y,x,n],[x,y,e,n]]}
+
+/** Bounds for navigation, not the administrative boundary. */
+export const ROSTOV_DEMO={center:[47.75,41.0],zoom:8,bounds:[38.0,45.9,44.4,50.4]};
+export const ROSTOV_PRESETS={
+ region:[47.75,41.0,8],rostov:[47.225995,39.706253,16],taganrog:[47.236,38.897,16],
+ novocherkassk:[47.421,40.092,16],shakhty:[47.708,40.215,16],volgodonsk:[47.513,42.15,16]
+};
+export const OVERTURE_RELEASE='2026-11-18.0';
+export const OVERTURE_ARCHIVE='https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/'+OVERTURE_RELEASE+'/buildings.pmtiles';
+export function viewTiles(bounds,z,maxTiles=36){
+ if(!validBounds(bounds)||!Number.isInteger(z)||z<0||z>22||!Number.isInteger(maxTiles)||maxTiles<1)throw Error('Недопустимые границы или масштаб тайлов.');
+ const [w,s,e,n]=bounds,size=2**z,clamp=x=>Math.max(0,Math.min(size-1,x));
+ const x=lon=>(lon+180)/360*size,y=lat=>(1-Math.asinh(Math.tan(Math.max(-85.05112878,Math.min(85.05112878,lat))*Math.PI/180))/Math.PI)/2*size;
+ const left=clamp(Math.floor(x(w))),right=clamp(Math.ceil(x(e))-1),top=clamp(Math.floor(y(n))),bottom=clamp(Math.ceil(y(s))-1);
+ if((right-left+1)*(bottom-top+1)>maxTiles)throw Error('Слишком большая область Overture. Приблизьте карту.');
+ const tiles=[];for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++)tiles.push({z,x:i,y:j});return tiles;
+}
+export function factualProperties(f){
+ const p=f?.properties||{},tags=p.tags&&typeof p.tags==='object'?p.tags:{};
+ const flat={...tags,...p};
+ const street=flat['addr:street']||flat['addr:place'],number=flat['addr:housenumber'];
+ return {...flat,...(street&&number?{address:[street,number].join(', ')}:{})};
+}
+export function tileBuilding(feature,release=OVERTURE_RELEASE){
+ if(!['Polygon','MultiPolygon'].includes(feature?.geometry?.type))return null;
+ const normalized=normalizeFeature(feature,4326,'overture');
+ normalized.properties={...normalized.properties,_release:release,_geometry:'display_tile_fragment',_cadastre_status:'not_checked'};
+ return normalized;
+}

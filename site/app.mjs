@@ -1,4 +1,4 @@
-import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds} from './core.mjs';
+import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
 import {DEFAULT_GATEWAY} from './config.mjs';
 const direct='https://nspd.gov.ru';
@@ -13,8 +13,11 @@ $('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('ga
 
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
-const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:[55.75,37.62],z>=3&&z<=21?z:5);
+const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
 L.control.scale({imperial:false}).addTo(map);
+function fitDemo(){const [w,s,e,n]=ROSTOV_DEMO.bounds;map.fitBounds([[s,w],[n,e]],{maxZoom:8,padding:[12,12]})}
+if(!initial.has('lat')&&!initial.has('lon')&&!initial.has('z'))fitDemo();
+$('demo').onchange=()=>{const selected=$('demo').value,p=ROSTOV_PRESETS[selected];if(selected==='region')fitDemo();else if(p)map.setView(p.slice(0,2),p[2]);$('demo').value=''};
 const bases={osm:L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}),esri:L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:21,attribution:'Imagery © Esri, Maxar, Earthstar Geographics and GIS User Community'})};
 let currentBase=bases.osm.addTo(map);
 $('base').onchange=()=>{if(currentBase)map.removeLayer(currentBase);currentBase=bases[$('base').value];if(currentBase)currentBase.addTo(map)};
@@ -49,16 +52,80 @@ for(const def of catalog){
  let errors=0;layer.on('loading',()=>{errors=0;state.textContent='загрузка'});layer.on('tileerror',event=>{if(event.error?.name==='AbortError')return;errors++;state.textContent='ошибка';if(errors===1)status('WMS: '+describeError(event.error||Error('Не удалось загрузить тайл НСПД.')))});layer.on('load',()=>{state.textContent=errors?'ошибка ('+errors+')':'ответ получен'});input.onchange=set;set();raster.set(def.id,{def,layer,input,state});
 }
 $('opacity').oninput=()=>raster.forEach(x=>x.layer.setOpacity(Number($('opacity').value)));
-function popup(f){const box=document.createElement('dl'),p=f.properties||{};const values={...p,...(p.options||{})};for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function popup(f,at){const box=document.createElement('dl'),p=f.properties||{};const values={...factualProperties(f),...(p.options||{})};if(['osm','overture'].includes(p._source)){const note=document.createElement('p');note.textContent='Фактический контур; кадастровая принадлежность не проверена. Проверка точки НСПД не доказывает совпадение зданий.';box.append(note);if(at){const button=document.createElement('button');button.type='button';button.textContent='Проверить НСПД по этой точке';button.onclick=()=>queryCadastreAt(at,true);box.append(button)}}for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
+function bindFeature(f,l){l.bindPopup(()=>popup(f));l.on('click',e=>l.setPopupContent(popup(f,e.latlng)))}
 const colors={nspd:'#eead38',osm:'#4acaff',wfs:'#a88fff',import:'#60d995'};
-const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995'}),onEachFeature:(f,l)=>l.bindPopup(()=>popup(f))}).addTo(map);
+const vectors=L.geoJSON(null,{style:f=>({color:colors[f.properties?._source]||'#60d995',weight:2,fillOpacity:.2,bubblingMouseEvents:false}),pointToLayer:(f,p)=>L.circleMarker(p,{radius:5,color:colors[f.properties?._source]||'#60d995',bubblingMouseEvents:false}),onEachFeature:bindFeature}).addTo(map);
+
+// Overture is a display layer, deliberately excluded from the full-geometry store/export.
+// It is fetched independently of NSPD and Overpass; failed tiles never imply missing buildings.
+const overtureLayer=L.geoJSON(null,{
+ attribution:'© <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation (ODbL)</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+ style:{color:'#bb78f7',weight:2,fillOpacity:.16,bubblingMouseEvents:false},
+ onEachFeature:bindFeature
+});
+let overtureClient=null,overtureAbort=null,overtureTimer=null;
+async function getOvertureClient(){
+ if(!overtureClient){
+  overtureClient=Promise.all([
+   import('https://esm.sh/pmtiles@4.3.2'),
+   import('https://esm.sh/@mapbox/vector-tile@2.0.4'),
+   import('https://esm.sh/pbf@4.0.1')
+  ]).then(([pm,vt,pbf])=>({archive:new pm.PMTiles(OVERTURE_ARCHIVE),VectorTile:vt.VectorTile,Pbf:pbf.default})).catch(e=>{overtureClient=null;throw e});
+ }
+ return overtureClient;
+}
+const overtureStatus=t=>$('overtureStatus').textContent=t;
+function stopOverture(){clearTimeout(overtureTimer);overtureAbort?.abort();overtureAbort=null}
+function scheduleOverture(){
+ stopOverture();
+ if(!$('overture').checked){map.removeLayer(overtureLayer);overtureLayer.clearLayers();overtureStatus('Выключено');return}
+ if(!map.hasLayer(overtureLayer))overtureLayer.addTo(map);
+ if(map.getZoom()<15){overtureLayer.clearLayers();overtureStatus('Приблизьте карту до z15.');return}
+ overtureTimer=setTimeout(loadOverture,350);
+}
+async function loadOverture(){
+ const c=new AbortController();overtureAbort=c;
+ overtureStatus('Overture '+OVERTURE_RELEASE+': загрузка…');
+ try{
+  const {archive,VectorTile,Pbf}=await getOvertureClient();if(c.signal.aborted)return;
+  const h=await archive.getHeader();if(c.signal.aborted)return;
+  const z=Math.min(h.maxZoom,Math.floor(map.getZoom()));
+  if(z<13)throw Error('Архив не содержит достаточного масштаба.');
+  const tiles=viewTiles(bbox(),z), features=[];let cursor=0,failed=0,omitted=0;
+  async function worker(){
+   while(!c.signal.aborted&&cursor<tiles.length){
+    const t=tiles[cursor++];
+    try{
+     const result=await archive.getZxy(t.z,t.x,t.y,c.signal);
+     if(!result||c.signal.aborted)continue;
+     const tile=new VectorTile(new Pbf(new Uint8Array(result.data)));
+     // building_part describes parts, not separate physical buildings.
+     const layer=tile.layers.building||tile.layers.buildings;
+     if(!layer){if(Object.keys(tile.layers).some(k=>k!=='building_part'))failed++;continue}
+     for(let i=0;i<layer.length;i++){
+      try{const f=tileBuilding(layer.feature(i).toGeoJSON(t.x,t.y,t.z));if(f)features.push(f);else omitted++}catch{omitted++}
+     }
+    }catch{if(!c.signal.aborted)failed++}
+   }
+  }
+  await Promise.all(Array.from({length:Math.min(4,tiles.length)},worker));
+  if(c.signal.aborted)return;
+  if(failed===tiles.length)throw Error('Не удалось прочитать тайлы. Проверьте сеть и CORS.');
+  overtureLayer.clearLayers();overtureLayer.addData(featureCollection(features));
+  overtureStatus('Overture '+OVERTURE_RELEASE+': '+features.length+' фрагментов; '+failed+' ошибок тайлов, '+omitted+' пропусков. Покрытие не гарантировано.');
+ }catch(e){if(!c.signal.aborted)overtureStatus('Overture недоступен: '+(e.message||'ошибка загрузки')+'. Предыдущие данные сохранены.')}
+ finally{if(overtureAbort===c)overtureAbort=null}
+}
+$('overture').onchange=scheduleOverture;
+map.on('movestart',stopOverture);map.on('moveend',scheduleOverture);
 const stored=new Map();
 function add(features){for(const f of features){const k=key(f);if(stored.has(k))continue;vectors.addData(f);stored.set(k,f)}$('count').textContent='Векторных объектов: '+stored.size}
 function bbox(){const b=map.getBounds();const a=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];if(!validBounds(a))throw Error('Область пересекает 180° или выходит за допустимый диапазон. Сместите карту.');return a}
 let controller=null;
 function abort(){controller?.abort();controller=null}
-$('cancel').onclick=()=>{abort();status('Запрос отменён. Уже полученные объекты сохранены.')};
-$('clear').onclick=()=>{abort();stored.clear();vectors.clearLayers();$('count').textContent='Векторных объектов: 0';status('Векторные данные очищены.')};
+$('cancel').onclick=()=>{abort();stopOverture();overtureStatus('Загрузка остановлена.');status('Запрос отменён. Уже полученные объекты сохранены.')};
+$('clear').onclick=()=>{abort();stopOverture();$('overture').checked=false;scheduleOverture();stored.clear();vectors.clearLayers();$('count').textContent='Векторных объектов: 0';status('Векторные данные очищены.')};
 function describeError(e){
  const id=e.requestId?' Запрос: '+e.requestId+'.':'';
  const retry=e.retryAfter?' Повторите после: '+e.retryAfter+'.':'';
@@ -73,13 +140,13 @@ function describeError(e){
  if(e.name==='TypeError')return 'Не удалось соединиться со шлюзом НСПД. Проверьте адрес шлюза, HTTPS и доступность сети.'+id+saved;
  return (e.message||'Неизвестная ошибка запроса.')+id+saved;
 }
-async function run(fn){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted)status(describeError(e))}finally{if(controller===c)controller=null}}
+async function run(fn,source='nspd'){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted)status(source==='nspd'?describeError(e):source+': '+(e.message||'Ошибка запроса')+'. Уже загруженные данные сохранены.')}finally{if(controller===c)controller=null}}
 async function json(url,signal,options={}){
  const r=await fetch(url,{...options,signal,credentials:'omit',headers:{Accept:'application/json',...options.headers}});
  const requestId=r.headers.get('X-Request-Id');let data=null;
  try{data=await r.json()}catch{}
  if(!r.ok){const e=Error(typeof data?.message==='string'?data.message:'HTTP '+r.status);e.code=r.status;e.retryAfter=r.headers.get('Retry-After');e.requestId=data?.requestId||requestId;e.errorCode=data?.errorCode;e.upstreamStatus=data?.upstreamStatus;throw e}
- if(data===null)throw Object.assign(Error('НСПД вернул некорректный JSON.'),{requestId});
+ if(data===null)throw Object.assign(Error('Источник вернул некорректный JSON.'),{requestId});
  return data;
 }
 function delay(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted)return reject(new DOMException('Aborted','AbortError'));const t=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve()},ms);function cancel(){clearTimeout(t);reject(new DOMException('Aborted','AbortError'))}signal.addEventListener('abort',cancel,{once:true})})}
@@ -103,23 +170,24 @@ $('osm').onclick=()=>run(async signal=>{
  if(map.getZoom()<15)throw Error('Приблизьте карту до z15 или выше.');const [w,s,e,n]=bbox();if((e-w)*(n-s)>.035)throw Error('Уменьшите область запроса.');
  status('OSM Overpass: загрузка зданий…');const b=[s,w,n,e].join(','),q='[out:json][timeout:25];(way["building"]('+b+');relation["building"]('+b+');way["building:part"]('+b+');relation["building:part"]('+b+'););out body;>;out skel qt;';
  const data=await json('https://overpass-api.de/api/interpreter',signal,{method:'POST',body:new URLSearchParams({data:q})});if(!Array.isArray(data.elements))throw Error('Неизвестный ответ Overpass');if(typeof window.osmtogeojson!=='function')throw Error('Библиотека OSM недоступна');const geo=window.osmtogeojson(data);const r=extractFeatures(geo,4326,'osm');add(r.features.filter(f=>f.geometry.type==='Polygon'||f.geometry.type==='MultiPolygon'));status('OSM: '+r.features.length+' объектов до фильтрации. '+(data.remark?'Частичный ответ: '+data.remark:'Только объекты, внесённые в OSM.'));
-});
+},'OSM Overpass');
 $('wfs').onsubmit=e=>{e.preventDefault();run(async signal=>{
  if(map.getZoom()<14)throw Error('Приблизьте карту до z14 или выше.');const url=new URL($('wfsUrl').value);if(url.protocol!=='https:'||url.username||url.password)throw Error('Требуется HTTPS URL без пароля.');const type=$('wfsType').value.trim(),bounds=bbox(),seen=new Set();let page=0,offset=0;
  for(;page<20;page++){status('WFS: страница '+(page+1));const data=await json(params(url,{service:'WFS',version:'2.0.0',request:'GetFeature',typeNames:type,srsName:'urn:ogc:def:crs:OGC::CRS84',bbox:bounds.join(',')+',urn:ogc:def:crs:OGC::CRS84',outputFormat:'application/json',count:500,startIndex:offset}),signal);const r=extractFeatures(data,4326,'wfs');let fresh=0;for(const f of r.features){f.properties._dataset=url.origin+url.pathname+':'+type;const k=JSON.stringify([f.properties._dataset,key(f)]);if(!seen.has(k)){seen.add(k);fresh++}}add(r.features);offset+=r.rawCount;if(r.rawCount===0||(Number.isFinite(Number(data.numberMatched))&&offset>=Number(data.numberMatched))){status('WFS: '+offset+' записей; доступные геометрии добавлены.');return}if(!fresh)throw Error('WFS повторяет страницу. Пагинация не подтверждена.');if(r.rawCount<500&&data.numberMatched==null){status('WFS: '+offset+' записей; полнота не подтверждена.');return}await delay(600,signal)}
  status('WFS: лимит 20 страниц; данные частичные.');
 })};
 let infoController=null;
-map.on('click',async e=>{
- if(map.getZoom()<15)return;infoController?.abort();const c=new AbortController();infoController=c;
- const active=[...raster.values()].filter(x=>x.input.checked&&x.def.category);if(!active.length)return;
- const s=map.getSize(),b=map.getBounds(),bounds=[...project([b.getWest(),b.getSouth()]),...project([b.getEast(),b.getNorth()])],p=map.latLngToContainerPoint(e.latlng);
- const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
- try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения по точке (не полный список области).';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
-});
+async function queryCadastreAt(latlng,explicit=false){
+ if(map.getZoom()<15){if(explicit)status('Для проверки НСПД приблизьте карту до z15.');return}infoController?.abort();const c=new AbortController();infoController=c;
+ const active=[...raster.values()].filter(x=>x.input.checked&&x.def.category);if(!active.length){if(explicit)status('Включите хотя бы один слой НСПД для проверки точки.');return}
+ const s=map.getSize(),b=map.getBounds(),bounds=[...project([b.getWest(),b.getSouth()]),...project([b.getEast(),b.getNorth()])],p=map.latLngToContainerPoint(latlng);
+ const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(latlng).setContent(box).openOn(map);
+ try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения НСПД по точке, не подтверждение связи с выбранным зданием. Пустой ответ не доказывает отсутствие записи.';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
+}
+map.on('click',e=>queryCadastreAt(e.latlng));
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>25*1024*1024)throw Error('Файл больше 25 МБ');let data=JSON.parse(await f.text());if(data.type==='Feature')data=featureCollection([data]);const r=extractFeatures(data,4326,'import');add(r.features);if(r.features.length)map.fitBounds(L.geoJSON(featureCollection(r.features)).getBounds(),{maxZoom:18});status('Импорт: '+r.features.length+' объектов; пропущено '+r.omitted)}catch(err){status('Импорт: '+err.message)}finally{e.target.value=''}};
 $('export').onclick=()=>{if(!stored.size)return status('Нет векторных объектов для экспорта. WMS — изображения.');const blob=new Blob([JSON.stringify(featureCollection([...stored.values()]),null,2)],{type:'application/geo+json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='cadastre-map.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('locate').onclick=()=>map.locate({setView:true,maxZoom:18});map.on('locationerror',e=>status(e.message));
 $('toggle').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('toggle').setAttribute('aria-expanded',String(!$('panel').hidden));map.invalidateSize()};
-function update(){const c=map.getCenter();$('coords').textContent=c.lat.toFixed(6)+', '+c.lng.toFixed(6)+' · z'+map.getZoom();history.replaceState(null,'','#'+new URLSearchParams({lat:c.lat.toFixed(6),lon:c.lng.toFixed(6),z:map.getZoom()}));if(map.getZoom()<12)raster.forEach(v=>{if(v.input.checked)v.state.textContent='z ≥ 12'})}map.on('moveend',update);update();
+function update(){const c=map.getCenter();$('coords').textContent=c.lat.toFixed(6)+', '+c.lng.toFixed(6)+' · z'+map.getZoom();history.replaceState(null,'','#'+new URLSearchParams({lat:c.lat.toFixed(6),lon:c.lng.toFixed(6),z:map.getZoom()}));if(map.getZoom()<12)raster.forEach(v=>{if(v.input.checked)v.state.textContent='z ≥ 12'})}map.on('moveend',update);update();scheduleOverture();
 $('share').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);status('Ссылка скопирована.')}catch{status(location.href)}};
