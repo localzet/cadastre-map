@@ -1,7 +1,7 @@
 // Read-only bounded acceptance check. No bypasses, no bulk NSPD requests.
 import {createGatewayServer} from '../../gateway/server.mjs';
-import {project,nspdBody,extractFeatures,params} from '../../site/core.mjs';
-import {isCadastralBuilding,cadastralId} from '../../site/matching.mjs';
+import {project,nspdBody,extractFeatures} from '../../site/core.mjs';
+import {isCadastralBuilding} from '../../site/matching.mjs';
 import {writeFile} from 'node:fs/promises';
 const args=process.argv.slice(2);
 const option=name=>{const i=args.indexOf(name);return i<0?null:args[i+1]};
@@ -46,7 +46,8 @@ try{
   if(!features.length){const e=Error('No valid cadastral building polygons returned in test block; coverage unconfirmed');e.diagnostics={...info,rawCount:data.rawCount,omitted:data.omitted};throw e}
   return {...info,buildingPolygons:features.length,rawCount:data.rawCount,omitted:data.omitted,note:'One small block only'};
  });
- await check('overture',async()=>{
+ if(args.includes('--nspd-only'))checks.overture={status:'not_checked',message:'Regional API verified separately; no index installed in this job'};
+ else await check('overture',async()=>{
   const {response,info}=await request('/api/overture/buildings?bbox='+bounds.join(','));
   const d=await response.json();
   if(!d.features?.length||!d.features.every(f=>f.properties?._geometry==='full_geoparquet'))throw Error('No original Overture polygons');
