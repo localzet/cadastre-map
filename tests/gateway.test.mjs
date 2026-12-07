@@ -58,8 +58,8 @@ test('429 is preserved and Retry-After pauses the shared upstream queue',async t
  const base=await listen(app.server);
  t.after(async()=>{await close(app.server);await close(upstream)});
  const started=Date.now();
- const firstPromise=fetch(base+wms('1,2,3,4'));
- const secondPromise=fetch(base+wms('5,6,7,8'));
+ const firstPromise=fetch(base+'/api/geoportal/v2/search/geoportal?query=one&thematicSearchId=1');
+ const secondPromise=fetch(base+'/api/geoportal/v2/search/geoportal?query=two&thematicSearchId=1');
  const first=await firstPromise;assert.equal(first.status,429);assert.equal(first.headers.get('retry-after'),'1');
  const second=await secondPromise;assert.equal(second.status,200);assert.ok(secondStarted-started>=850);assert.equal(hits,2);
 });
