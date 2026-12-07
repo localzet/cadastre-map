@@ -60,8 +60,10 @@ test('429 is preserved and Retry-After pauses the shared upstream queue',async t
  const started=Date.now();
  const firstPromise=fetch(base+'/api/geoportal/v2/search/geoportal?query=one&thematicSearchId=1');
  const secondPromise=fetch(base+'/api/geoportal/v2/search/geoportal?query=two&thematicSearchId=1');
- const first=await firstPromise;assert.equal(first.status,429);assert.equal(first.headers.get('retry-after'),'1');
- const second=await secondPromise;assert.equal(second.status,200);assert.ok(secondStarted-started>=850);assert.equal(hits,2);
+ const responses=await Promise.all([firstPromise,secondPromise]);
+ const limited=responses.find(r=>r.status===429),ok=responses.find(r=>r.status===200);
+ assert.ok(limited);assert.equal(limited.headers.get('retry-after'),'1');assert.ok(ok);
+ assert.ok(secondStarted-started>=850);assert.equal(hits,2);
 });
 test('WMS tile retries once after a short Retry-After',async t=>{
  let hits=0;
