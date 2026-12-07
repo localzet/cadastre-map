@@ -66,6 +66,22 @@ try {
  assert.equal(result.features[0].properties.sources.length,2);
  assert.equal(result.features[0].properties.candidates[0].id,'61:44:0000001:1');
  assert.equal(result.features[0].properties.cad_num,undefined);
+ // Operator history is explicit and survives reload in local storage.
+ await page.locator('#demo').selectOption('rostov');
+ const m=await page.locator('#map').boundingBox();
+ await page.mouse.click(m.x+m.width/2,m.y+m.height/2);
+ await page.getByRole('button',{name:'Зарегистрировать группу'}).click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('Локальных групп: 1'));
+ const review=page.locator('.leaflet-popup-content');
+ await review.locator('textarea').fill('Сверено по тестовым документам');
+ await review.getByRole('button',{name:'Принять 61:44:0000001:1',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('принятых оператором: 1'));
+ const registryState=await page.evaluate(()=>JSON.parse(localStorage.getItem('cadastre-map.operator-registry.v1')));
+ assert.equal(registryState.records[0].history.length,2);
+ assert.equal(registryState.records[0].accepted,'61:44:0000001:1');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('принятых оператором: 1'));
+ console.log('Operator fixture: UUID, explicit acceptance and persisted history verified.');
  await page.locator('#clear').click();
  assert.equal(await page.locator('#comparisonExport').isEnabled(),false);
  console.log('Batch fixture: one group, two sources, one strong candidate; comparison export verified.');

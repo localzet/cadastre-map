@@ -25,3 +25,12 @@ test('local storage round trip and corrupted data fail closed',()=>{
  persistRegistry(storage,s);assert.deepEqual(loadRegistry(storage),s);
  m.set(REGISTRY_KEY,'{"schema":999}');assert.throws(()=>loadRegistry(storage));assert.equal(m.get(REGISTRY_KEY),'{"schema":999}');
 });
+
+test('rejecting another candidate never refreshes a stale accepted association',()=>{
+ const f=make(),s=reviewBuilding(emptyRegistry(),f,{action:'accept',candidate:cad,note:'verified',id:a});
+ const changed=make();changed.properties.candidates[0].iou=.8;
+ changed.properties.candidates.push({id:'61:44:0000001:2',iou:.5,evidence:[]});
+ const updated=reviewBuilding(s,changed,{action:'reject',candidate:'61:44:0000001:2',note:'not this one'});
+ assert.equal(updated.records[0].accepted,cad);
+ assert.equal(inspectRegistry(updated,changed).status,'needs_review');
+});

@@ -1,4 +1,4 @@
-import {emptyRegistry,loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,REGISTRY_KEY} from './registry.mjs';
+import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,REGISTRY_KEY} from './registry.mjs';
 import {compareBuilding,isFactualBuilding,batchBuildings} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
@@ -178,13 +178,16 @@ function registryControls(f,box){
  const message=document.createElement('p');
  const buttons=[];
  function action(label,kind,candidate=null){
-  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{
    try{
-    // Re-read storage to avoid overwriting changes from another tab.
+    if(!navigator.locks)throw Error('Для безопасной записи требуется HTTPS/localhost и поддержка Web Locks.');
+    await navigator.locks.request(REGISTRY_KEY,()=>{
+    // Serialize writes and re-read storage while holding an origin-scoped lock.
     const current=loadRegistry(localStorage);
     if(JSON.stringify(current)!==JSON.stringify(registry)){refreshRegistry();registryControls(f,box);return}
     const next=reviewBuilding(current,f,{action:kind,candidate,note:note.value,id:crypto.randomUUID()});
     persistRegistry(localStorage,next);refreshRegistry();registryControls(f,box);
+    });
    }catch(e){message.textContent=e.message}
   };buttons.push(b);
  }

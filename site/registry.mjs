@@ -20,7 +20,9 @@ export function inspectRegistry(state,f){
  if(!hits.length)return {status:'new'};
  if(hits.length!==1||!same(hits[0].keys,keys))return {status:'identity_conflict',records:hits.map(r=>r.id)};
  const record=hits[0],last=record.history.at(-1),snapshot=evidence(f);
- return {status:JSON.stringify(last.evidence)===JSON.stringify(snapshot)?'current':'needs_review',record};
+ // A later rejection of a different candidate must not renew an older accepted association.
+ const reviewed=record.accepted?record.history.findLast(h=>h.action==='accept'&&h.candidate===record.accepted):last;
+ return {status:reviewed&&JSON.stringify(reviewed.evidence)===JSON.stringify(snapshot)?'current':'needs_review',record};
 }
 function evidence(f){
  const p=f.properties;
