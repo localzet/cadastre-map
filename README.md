@@ -6,7 +6,25 @@
 
 Settings → Pages → Build and deployment → Source: GitHub Actions. Workflow Test and deploy Pages запускает тесты и публикует site/ при каждом push в main. Если первый запуск произошёл до включения Pages, запустите workflow вручную. URL: https://localzet.github.io/cadastre-map/
 
-Локально: python3 -m http.server 8080 --directory site. Тесты: node --test tests/*.test.mjs; node --check site/app.mjs.
+## Локальный запуск (frontend + API)
+
+Docker Compose 2.24+:
+
+```sh
+docker compose up --build
+```
+
+Откройте http://localhost:8080/. Интерфейс и шлюз работают на одном origin, без GitHub Pages, Traefik и HTTPS. Шлюз выбран автоматически. Если поставщиком согласованы специальные заголовки, скопируйте .env.example в .env, задайте их значения и перезапустите контейнер с `docker compose up -d --force-recreate`.
+
+Без Docker (Node.js 22+):
+
+```sh
+node --env-file-if-exists=.env gateway/server.mjs
+```
+
+Сервер по умолчанию слушает только 127.0.0.1:8080. Интернет всё равно необходим для удалённых картографических сервисов и CDN. Доступ upstream и полнота данных не гарантированы.
+
+Тесты: node --test tests/*.test.mjs; node --check site/app.mjs.
 
 ## Источники и гарантии
 

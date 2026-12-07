@@ -1,4 +1,9 @@
 import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+const assets=new Map([['/',['index.html','text/html']],['/index.html',['index.html','text/html']],['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']]]);
+
 import {Readable, Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 
@@ -32,8 +37,10 @@ export function route(url,method){
 function send(res,code,message){if(res.headersSent){res.destroy();return}res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify({ok:code===200,message}))}
 function cors(req,res){
  const origin=req.headers.origin;
+ const port=Number(process.env.PORT||8080);
+ const loopback=new Set(['http://localhost:'+port,'http://127.0.0.1:'+port,'http://[::1]:'+port]);
  res.setHeader('Vary','Origin');
- if(origin&&!origins.has(origin))return false;
+ if(origin&&!origins.has(origin)&&!loopback.has(origin))return false;
  if(origin)res.setHeader('Access-Control-Allow-Origin',origin);
  res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
  res.setHeader('Access-Control-Allow-Headers','Content-Type, Accept');
@@ -58,6 +65,10 @@ export function upstreamHeaders(layer,method){
 export const server=http.createServer(async(req,res)=>{
  if(!cors(req,res))return send(res,403,'Origin not allowed');
  let url;try{url=new URL(req.url,'http://localhost')}catch{return send(res,400,'Invalid URL')}
+ const asset=assets.get(url.pathname);
+ if(asset&&['GET','HEAD'].includes(req.method)){
+  try{const data=await readFile(new URL('../site/'+asset[0],import.meta.url));res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});return res.end(req.method==='HEAD'?undefined:data)}catch{return send(res,500,'Frontend asset unavailable')}
+ }
  if(url.pathname==='/health'&&req.method==='GET')return send(res,200,'Gateway ready; upstream not tested');
  if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
  const target=route(url,req.method);
@@ -86,4 +97,4 @@ export const server=http.createServer(async(req,res)=>{
  }catch(e){if(!res.destroyed)send(res,502,'Upstream unavailable: '+(e.cause?.code||e.name||'network error'))}
  finally{active--}
 });
-if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)server.listen(Number(process.env.PORT||8080),'0.0.0.0');
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){const port=Number(process.env.PORT||8080);server.listen(port,process.env.HOST||'127.0.0.1',()=>console.log('Cadastre Map: http://localhost:'+port))}

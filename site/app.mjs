@@ -2,12 +2,14 @@ import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBo
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
 import {DEFAULT_GATEWAY} from './config.mjs';
 const direct='https://nspd.gov.ru';
-function gateway(value){if(!value.trim())return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('Адрес шлюза должен быть HTTPS URL без логина, query и hash.');return u.href.replace(/\/$/,'')}
+const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+const defaultRoot=local?location.origin:direct;
+function gateway(value){if(!value.trim())return '';const u=new URL(value);if((u.protocol!=='https:'&&!(local&&u.origin===location.origin))||u.username||u.password||u.search||u.hash)throw Error('Адрес шлюза должен быть HTTPS URL без логина, query и hash.');return u.href.replace(/\/$/,'')}
 let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}catch{}
-let root=direct;try{root=gateway(saved)||direct}catch{}
+let root=defaultRoot;try{root=gateway(saved)||defaultRoot}catch{}
 const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
 $('gateway').value=root===direct?'':root;
-$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||direct;raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
 
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
