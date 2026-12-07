@@ -9,3 +9,6 @@
 - observation: ML roof detections, image acquisition date, sensor/georeferencing and model version/confidence.
 
 For detection of differences compare raw cadastral geometries directly to independently observed roofs; cartographic layers are optional corroboration, never injected into the cadastral baseline. Roof outline may differ from wall footprint, imagery dates and alignment matter, and absent/failed source is not proof of unregistered construction. Shared core performs geometry, candidate ranking and diagnostics; policy controls which source categories can be paired. No automatic legal conclusion. Review original MVP code and evaluate on labeled data before integration.
+
+## Release gate
+Software release candidate 1.0.0-rc.1: CI, browser, Docker and real Overture regional index/API validation. Stable 1.0.0 additionally requires actual GAR and housing data imports and permitted NSPD connectivity on target deployment. Keep source availability and software version separate. No geo-core or MVP integration changes in this phase.

@@ -1,0 +1,21 @@
+# Cadastre Map 1.0.0-rc.1
+
+Release candidate of the Rostov demo stand. This is a software release, not a complete cadastral dataset.
+
+- Independent NSPD WMS/vector queries, OSM, Overture PMTiles and full GeoParquet index.
+- Polygon IoU, bounded spatial matching, reciprocal cross-source deduplication, conflict diagnostics and GeoJSON export.
+- Local/optional authenticated shared operator registry, stable UUIDs, revision history, user-drawn geometry and separate manual buildings.
+- Optional GAR and housing-registry adapters; exact-identifier reference lookup; source diagnostics.
+- Docker Compose deployment; static Pages frontend.
+
+## Verified inputs
+Overture release 2026-11-18.0: 6,454,544 full buildings in the regional bounding rectangle [38,45.9,44.4,50.4]. The rectangle is not the administrative boundary. SQLite integrity and RTree row counts passed. Regional artifact: https://github.com/localzet/cadastre-map/actions/runs/47870542498/artifacts/16084021259 (expires; regenerate using the importer). Overture/OSM data licenses and attribution apply; no data included in the software archive.
+
+## Known blockers
+- Official GAR archive requests timed out from CI after metadata discovery. Actual regional GAR database not verified.
+- Housing registry importer tested with fixtures; actual permitted export still required.
+- NSPD live connectivity and completeness are not guaranteed; CI uses controlled responses for matching. No inferred legal registration or absence.
+- Pages has no gateway or local indexes. Deploy the gateway separately to access them.
+- No changes to the separate geo-core or roof-detection MVP.
+
+See README for deployment and data acquisition.
