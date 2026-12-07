@@ -1,6 +1,11 @@
 name: Build GAR 61 snapshot
 on:
   workflow_dispatch:
+    inputs:
+      archive_url:
+        description: 'Official full GAR XML ZIP HTTPS URL (optional; skip metadata discovery)'
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -24,7 +29,15 @@ jobs:
           ref: refs/heads/main
           fetch-depth: 1
           persist-credentials: false
-      - run: python3 scripts/import_gar.py --latest
+      - name: Import official regional snapshot
+        env:
+          GAR_ARCHIVE_URL: ${{ inputs.archive_url }}
+        run: |
+          if [ -n "$GAR_ARCHIVE_URL" ]; then
+            python3 scripts/import_gar.py "$GAR_ARCHIVE_URL"
+          else
+            python3 scripts/import_gar.py --latest
+          fi
       - name: Validate index
         run: |
           python3 - <<'PY'

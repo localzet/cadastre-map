@@ -4,7 +4,8 @@ import unittest
 import zipfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from gar_remote import RemoteZip, archive_date
+from gar_remote import RemoteZip, archive_date, catalog_latest, latest, METADATA_URL, CATALOG_URL
+import urllib.error
 
 URL = "https://fias-file.nalog.ru/downloads/2026.12.04/gar_xml.zip"
 
@@ -42,3 +43,21 @@ class RemoteTest(unittest.TestCase):
                     URL.replace("gar_xml","gar_delta_xml"),URL+"?x=1"):
             with self.assertRaises(ValueError):
                 archive_date(bad)
+
+    def test_catalog_fallback_uses_only_official_full_archive(self):
+        older="https://fias.nalog.ru/opendata/7707329152-fias/data-01122026-structure-20191024.zip"
+        current="https://fias.nalog.ru/opendata/7707329152-fias/data-04122026-structure-20191024.zip"
+        # Historic dates ensure the fixture remains valid regardless of runner wall clock.
+        older=older.replace("122026","122024")
+        current=current.replace("122026","122024")
+        raw=('<a href="'+older+'">old</a><a href="'+current+'">new</a><a href="https://evil.example/gar.zip">wrong</a>').encode()
+        self.assertEqual(archive_date(current),"2024-12-04")
+        self.assertEqual(catalog_latest(raw),(current,"2024-12-04"))
+        called=[]
+        def fetch(req, timeout):
+            called.append(req.full_url)
+            if req.full_url==METADATA_URL:
+                raise urllib.error.URLError("timeout")
+            return Response(raw,{},200)
+        self.assertEqual(latest(fetch),(current,"2024-12-04"))
+        self.assertEqual(called,[METADATA_URL,CATALOG_URL])
