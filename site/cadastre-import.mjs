@@ -8,7 +8,7 @@ export function importCadastreSnapshot(data,{label,date,sha256}){
  for(const f of out.features){
   const p=f.properties,id=cadastralId(f);
   // Only explicitly classified building records are accepted. A parcel with a number is not a building.
-  if(!(p.object_type==='building'||Number(p._category)===36369)||[36368,36383,36384].includes(Number(p._category))||!id?.startsWith('61:')||!validateMatchGeometry(f)){omitted++;continue}
+  if(!(p.object_type==='building'||Number(p._category)===36369)||(p._category!=null&&Number(p._category)!==36369)||(p.object_type!=null&&p.object_type!=='building')||!id?.startsWith('61:')||!validateMatchGeometry(f)){omitted++;continue}
   if(seen.has(id))throw Error('Повтор кадастрового номера в снимке: '+id+'. Подготовьте один полный полигон или MultiPolygon на номер.');
   seen.add(id);
   features.push({type:'Feature',id,geometry:f.geometry,properties:{_source:'cadastre_import',_category:36369,cad_num:id,_snapshot:{label:label.trim(),date,sha256},_operator_supplied:true}});

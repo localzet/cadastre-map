@@ -25,3 +25,16 @@ test('live and offline cadastral bases never mix; exported evidence identifies s
  assert.equal(result.metadata.sourceCounts.cadastre,1);
  assert.deepEqual(result.features[0].properties.candidates[0].evidence[0].cadastre.snapshot,meta);
 });
+
+test('negative results retain the chosen snapshot and cannot combine multiple snapshots',()=>{
+ const imported=importCadastreSnapshot(fc([f({object_type:'building',cad_num:id})]),meta).features[0];
+ const osm={...f({_source:'osm',building:'yes'}),id:'way/1',geometry:{type:'Polygon',coordinates:[r.map(([x,y])=>[x+.005,y])]}};
+ const extent=[39.69,47.21,39.72,47.24];
+ const result=batchBuildings([osm,imported],extent,'cadastre_import');
+ assert.equal(result.features[0].properties.status,'no_overlap');
+ assert.deepEqual(result.features[0].properties.cadastreBasis.snapshot,meta);
+ assert.deepEqual(result.metadata.cadastreBasis.snapshot,meta);
+ assert.deepEqual(compareBuilding(osm,[imported],'cadastre_import').cadastreBasis.snapshot,meta);
+ const other={...imported,properties:{...imported.properties,_snapshot:{...meta,sha256:'b'.repeat(64)}}};
+ assert.throws(()=>batchBuildings([osm,imported,other],extent,'cadastre_import'),/только один/);
+});
