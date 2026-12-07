@@ -27,7 +27,8 @@ test('WMS allowlist, operation and limits',()=>{
 });
 test('server supplies configured user agent and language',()=>{
  const h=upstreamHeaders('36048','POST');
- assert.ok(h['User-Agent']);assert.ok(h['Accept-Language']);assert.equal(h['Content-Type'],'application/json');
+ assert.match(h['User-Agent'],/^Mozilla\\/5\\.0/);assert.match(h.Referer,/active_layers=36048/);assert.ok(h['Accept-Language']);assert.equal(h['Content-Type'],'application/json');
+ assert.match(upstreamHeaders('36049','GET').Referer,/active_layers=36049/);
 });
 test('Retry-After accepts seconds and HTTP dates',()=>{
  assert.equal(parseRetryAfter('3',1000),3000);

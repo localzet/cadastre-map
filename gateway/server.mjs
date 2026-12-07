@@ -14,8 +14,8 @@ const origins=new Set((process.env.ALLOWED_ORIGINS||'https://localzet.github.io'
 for(const port of [process.env.PORT||'8080',process.env.CADASTRE_PORT||'']){
  if(/^\d{1,5}$/.test(port)&&Number(port)>0&&Number(port)<=65535)for(const name of ['localhost','127.0.0.1','[::1]'])origins.add('http://'+name+':'+port);
 }
-const userAgent=process.env.NSPD_USER_AGENT||'CadastreMap/1.0 (+https://github.com/localzet/cadastre-map)';
-const referer=process.env.NSPD_REFERER||'';
+const userAgent=process.env.NSPD_USER_AGENT||'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+const referer=process.env.NSPD_REFERER||'https://nspd.gov.ru/map?thematic=Default&active_layers={layer}';
 const lang=process.env.NSPD_ACCEPT_LANGUAGE||'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7';
 const allowedIds=new Set([36048,36049,36328,36329,36327,36326,36279,37316,36315,36317,36314,36469].map(String));
 const MAX_BYTES=20*1024*1024,MAX_BODY=64*1024;
