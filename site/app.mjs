@@ -1,6 +1,14 @@
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
-const root='https://nspd.gov.ru', wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
+import {DEFAULT_GATEWAY} from './config.mjs';
+const direct='https://nspd.gov.ru';
+function gateway(value){if(!value.trim())return '';const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('Адрес шлюза должен быть HTTPS URL без логина, query и hash.');return u.href.replace(/\/$/,'')}
+let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}catch{}
+let root=direct;try{root=gateway(saved)||direct}catch{}
+const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
+$('gateway').value=root===direct?'':root;
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||direct;raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:[55.75,37.62],z>=3&&z<=21?z:5);
@@ -27,7 +35,7 @@ let controller=null;
 function abort(){controller?.abort();controller=null}
 $('cancel').onclick=()=>{abort();status('Запрос отменён. Уже полученные объекты сохранены.')};
 $('clear').onclick=()=>{abort();stored.clear();vectors.clearLayers();$('count').textContent='Векторных объектов: 0';status('Векторные данные очищены.')};
-async function run(fn){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted)status('Ошибка: '+e.message+'\nПри 401/403/CORS/TLS используйте официальный портал или разрешённый источник. Уже загруженные данные сохранены.')}finally{if(controller===c)controller=null}}
+async function run(fn){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted)status('Ошибка: '+e.message+'\nЕсли не настроен HTTPS-шлюз НСПД, подключите его в разделе «Соединение». При HTTP 401/403 проверьте разрешение доступа у поставщика. Уже загруженные данные сохранены.')}finally{if(controller===c)controller=null}}
 async function json(url,signal,options={}){const r=await fetch(url,{...options,signal,credentials:'omit',headers:{Accept:'application/json',...options.headers}});if(!r.ok){const e=Error('HTTP '+r.status);e.code=r.status;throw e}return r.json()}
 function delay(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted)return reject(new DOMException('Aborted','AbortError'));const t=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve()},ms);function cancel(){clearTimeout(t);reject(new DOMException('Aborted','AbortError'))}signal.addEventListener('abort',cancel,{once:true})})}
 $('search').onsubmit=e=>{e.preventDefault();const q=$('query').value.trim();const m=q.match(/^(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)$/);if(m){const [a,b]=m.slice(1).map(Number);if(Math.abs(a)>85||Math.abs(b)>180)return status('Недопустимые координаты.');map.setView([a,b],17);return status('Переход к координатам.')}run(async signal=>{status('Поиск НСПД…');const body=await json(params(root+'/api/geoportal/v2/search/geoportal',{thematicSearchId:1,query:q}),signal);const result=extractFeatures(body);add(result.features);if(result.features.length){const group=L.geoJSON(featureCollection(result.features));map.fitBounds(group.getBounds(),{maxZoom:18,padding:[30,30]})}status('НСПД: '+result.features.length+' с геометрией, '+result.omitted+' пропущено. Полнота не подтверждена.')})};

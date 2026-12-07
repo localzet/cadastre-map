@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {route,upstreamHeaders} from '../gateway/server.mjs';
+const u=p=>new URL(p,'http://localhost');
+test('allow only the intended upstream API routes',()=>{assert.ok(route(u('/api/geoportal/v1/intersects'),'POST'));assert.ok(route(u('/api/geoportal/v2/search/geoportal?query=123&thematicSearchId=1'),'GET'));assert.equal(route(u('/api/geoportal/v1/intersects'),'GET'),null);assert.equal(route(u('/anything'),'GET'),null);assert.equal(route(u('/api/geoportal/v2/search/geoportal?url=https://example.org'),'GET'),null)});
+test('WMS allowlist and limits',()=>{const p='/api/aeggis/v3/36048/wms?REQUEST=GetMap&LAYERS=36048&WIDTH=256&HEIGHT=256&BBOX=1,2,3,4';assert.ok(route(u(p),'GET'));assert.equal(route(u(p.replace('WIDTH=256','WIDTH=3000')),'GET'),null);assert.equal(route(u(p.replace('LAYERS=36048','LAYERS=1')),'GET'),null)});
+test('server supplies a user agent and language',()=>{const h=upstreamHeaders('36048','POST');assert.ok(h['User-Agent']);assert.ok(h['Accept-Language']);assert.equal(h['Content-Type'],'application/json')});

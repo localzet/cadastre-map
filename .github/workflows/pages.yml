@@ -26,6 +26,7 @@ jobs:
           node-version: '22'
       - run: node --test tests/*.test.mjs
       - run: node --check site/app.mjs
+      - run: node --check gateway/server.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
