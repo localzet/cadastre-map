@@ -4,3 +4,6 @@ __pycache__/
 
 registry/
 node_modules/
+
+staging/
+acceptance.json

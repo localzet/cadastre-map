@@ -1,4 +1,4 @@
-# Cadastre Map 1.0.0-rc.1
+# Cadastre Map 1.0.0-rc.2
 
 Release candidate of the Rostov demo stand. This is a software release, not a complete cadastral dataset.
 
@@ -7,6 +7,9 @@ Release candidate of the Rostov demo stand. This is a software release, not a co
 - Local/optional authenticated shared operator registry, stable UUIDs, revision history, user-drawn geometry and separate manual buildings.
 - Optional GAR and housing-registry adapters; exact-identifier reference lookup; source diagnostics.
 - Docker Compose deployment; static Pages frontend.
+- Offline authorized cadastral GeoJSON snapshot with explicit source/date/SHA-256 and independent comparison basis; never mixed with live NSPD.
+- Atomic local index installation, SQLite integrity and schema validation, previous version and coverage protection.
+- Live source acceptance script and machine-readable report. Actual GAR, housing and live NSPD remain external acceptance gates.
 
 ## Verified inputs
 Overture release 2026-11-18.0: 6,454,544 full buildings in the regional bounding rectangle [38,45.9,44.4,50.4]. The rectangle is not the administrative boundary. SQLite integrity and RTree row counts passed. Regional artifact: https://github.com/localzet/cadastre-map/actions/runs/47870542498/artifacts/16084021259 (expires; regenerate using the importer). Overture/OSM data licenses and attribution apply; no data included in the software archive.
