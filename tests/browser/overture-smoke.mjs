@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {server} from '../../gateway/server.mjs';
+import {createGatewayServer} from '../../gateway/server.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const dir=mkdtempSync(join(tmpdir(),'registry-browser-')),token='a'.repeat(64);
+const {server}=createGatewayServer({registryPath:join(dir,'registry.sqlite'),registryOperators:{alice:createHash('sha256').update(token).digest('hex')}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port;
 let browser;
@@ -82,10 +88,38 @@ try {
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('принятых оператором: 1'));
  console.log('Operator fixture: UUID, explicit acceptance and persisted history verified.');
+ // Remote mode authenticates and persists independently from the local browser registry.
+ await page.locator('#registryToken').fill(token);
+ await page.locator('#registryConnect button').click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('Сервер · alice · ревизия 0'));
+ await page.locator('#area').click();
+ await page.waitForFunction(()=>document.querySelector('#count')?.textContent==='Векторных объектов: 2'&&document.querySelector('#status')?.textContent.startsWith('НСПД: получено'));
+ await page.locator('#osm').click();
+ await page.waitForFunction(()=>document.querySelector('#count')?.textContent==='Векторных объектов: 3');
+ await page.locator('#overtureFull').click();
+ await page.waitForFunction(()=>document.querySelector('#count')?.textContent==='Векторных объектов: 4');
+ await page.locator('#comparison').click();
+ await page.waitForFunction(()=>document.querySelector('#comparisonStatus')?.textContent.includes('Групп: 1; пар OSM/Overture: 1; сильных кандидатов: 1'));
+ await page.locator('#demo').selectOption('rostov');
+ const m2=await page.locator('#map').boundingBox();
+ await page.mouse.click(m2.x+m2.width/2,m2.y+m2.height/2);
+ await page.getByRole('button',{name:'Зарегистрировать группу'}).click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('ревизия 1'));
+ await page.locator('.leaflet-popup-content textarea').fill('Серверное тестовое решение');
+ await page.getByRole('button',{name:'Принять 61:44:0000001:1',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('ревизия 2'));
+ const persisted=await fetch(base+'/api/registry',{headers:{Authorization:'Bearer '+token}}).then(r=>r.json());
+ assert.equal(persisted.state.records[0].history.at(-1).operator,'alice');
+ assert.equal(persisted.state.records[0].accepted,'61:44:0000001:1');
+ await page.locator('#registryLocal').click();
+ await page.waitForFunction(()=>document.querySelector('#registryStatus')?.textContent.includes('Локальных групп: 1'));
+ console.log('Shared registry fixture: authenticated remote history and separate local state verified.');
+
  await page.locator('#clear').click();
  assert.equal(await page.locator('#comparisonExport').isEnabled(),false);
  console.log('Batch fixture: one group, two sources, one strong candidate; comparison export verified.');
 } finally {
  await browser?.close();
  await new Promise(resolve=>server.close(resolve));
+ rmSync(dir,{recursive:true,force:true});
 }
