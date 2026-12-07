@@ -14,7 +14,7 @@ Docker Compose 2.24+:
 docker compose up --build
 ```
 
-Откройте http://localhost:8080/. Для другого внешнего порта: `CADASTRE_PORT=8081 docker compose up --build` (или задайте CADASTRE_PORT=8081 в .env). Затем откройте http://localhost:8081/. Без Docker используйте PORT=8081. Интерфейс и шлюз работают на одном origin, без GitHub Pages, Traefik и HTTPS. Шлюз выбран автоматически. Если поставщиком согласованы специальные заголовки, скопируйте .env.example в .env, задайте их значения и перезапустите контейнер с `docker compose up -d --force-recreate`.
+Откройте http://localhost:8080/. Для другого внешнего порта: `CADASTRE_PORT=8081 docker compose up --build` (или задайте CADASTRE_PORT=8081 в .env). Затем откройте http://localhost:8081/. В Docker внутренний PORT всегда 8080; внешний порт задаётся только CADASTRE_PORT. Без Docker используйте PORT=8081. Если страница недоступна, выполните `docker compose ps`, `docker compose logs --tail=80 gateway` и `curl -v http://127.0.0.1:8081/health`. Убедитесь, что порт опубликован и контейнер healthy. При запуске на удалённом сервере localhost в браузере означает ваш компьютер, а не сервер. Интерфейс и шлюз работают на одном origin, без GitHub Pages, Traefik и HTTPS. Шлюз выбран автоматически. Если поставщиком согласованы специальные заголовки, скопируйте .env.example в .env, задайте их значения и перезапустите контейнер с `docker compose up -d --force-recreate`.
 
 Без Docker (Node.js 22+):
 

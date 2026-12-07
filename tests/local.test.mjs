@@ -1,4 +1,5 @@
 import test from 'node:test';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import {server} from '../gateway/server.mjs';
 test('same-origin frontend and health endpoint',async t=>{
@@ -9,7 +10,12 @@ test('same-origin frontend and health endpoint',async t=>{
  // Module scripts send an Origin header, including same-origin module requests.
  const js=await fetch(base+'/app.mjs',{headers:{Origin:base}});assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);assert.equal(js.headers.get('access-control-allow-origin'),base);
  const external='http://localhost:8081';
- const forwarded=await fetch(base+'/app.mjs',{headers:{Host:'localhost:8081',Origin:external}});assert.equal(forwarded.status,200);
+ const forwarded=await new Promise((resolve,reject)=>{
+  http.get(base+'/app.mjs',{headers:{Host:'localhost:8081',Origin:external}},res=>{
+   res.resume();res.on('end',()=>resolve({status:res.statusCode,origin:res.headers['access-control-allow-origin']}));
+  }).on('error',reject);
+ });
+ assert.equal(forwarded.status,200);assert.equal(forwarded.origin,external);
  assert.equal((await fetch(base+'/health',{headers:{Origin:base}})).status,200);
  assert.equal((await fetch(base+'/app.mjs',{headers:{Origin:'http://localhost:9999'}})).status,403);
  assert.equal((await fetch(base+'/health').then(r=>r.json())).ok,true);
