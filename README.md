@@ -24,7 +24,7 @@ node --env-file-if-exists=.env gateway/server.mjs
 
 Сервер по умолчанию слушает только 127.0.0.1:8080. Интернет всё равно необходим для удалённых картографических сервисов и CDN. Доступ upstream и полнота данных не гарантированы.
 
-Тесты: node --test tests/*.test.mjs; node --check site/app.mjs.
+Тесты: node --test tests/*.test.mjs; node --check site/app.mjs; node --check gateway/server.mjs.
 
 ## Источники и гарантии
 
