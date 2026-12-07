@@ -19,12 +19,34 @@ const bases={osm:L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{m
 let currentBase=bases.osm.addTo(map);
 $('base').onchange=()=>{if(currentBase)map.removeLayer(currentBase);currentBase=bases[$('base').value];if(currentBase)currentBase.addTo(map)};
 const raster=new Map();
-for(const def of catalog){
+function makeWmsTileLayer(def){
  const layer=L.tileLayer.wms(wms(def.id),{layers:String(def.id),version:'1.3.0',format:'image/png',transparent:true,opacity:.8,minZoom:12,maxZoom:21,noWrap:true,updateWhenIdle:true,updateWhenZooming:false,keepBuffer:1,attribution:'<a href="https://nspd.gov.ru/map">НСПД / Росреестр</a>'});
+ const nativeCreateTile=layer.createTile.bind(layer),requests=new WeakMap();
+ layer.createTile=function(coords,done){
+  if(root===direct)return nativeCreateTile(coords,done);
+  const tile=document.createElement('img');tile.alt='';tile.setAttribute('role','presentation');
+  const controller=new AbortController(),state={controller,objectUrl:null};requests.set(tile,state);
+  const finish=(error)=>{if(!controller.signal.aborted||error?.name==='AbortError')done(error,tile)};
+  fetch(this.getTileUrl(coords),{credentials:'omit',headers:{Accept:'image/png, application/json'},signal:controller.signal}).then(async response=>{
+   if(!response.ok){let body=null;try{body=await response.json()}catch{}const error=Error(typeof body?.message==='string'?body.message:'HTTP '+response.status);error.code=response.status;error.retryAfter=response.headers.get('Retry-After');error.requestId=body?.requestId||response.headers.get('X-Request-Id');error.errorCode=body?.errorCode;throw error}
+   const type=response.headers.get('Content-Type')||'';
+   if(!/^image\/(png|jpeg|webp)(?:;|$)/i.test(type)){const error=Error('Шлюз вернул ответ, который не является изображением.');error.requestId=response.headers.get('X-Request-Id');throw error}
+   const blob=await response.blob();if(controller.signal.aborted)return;
+   state.objectUrl=URL.createObjectURL(blob);
+   tile.onload=()=>finish(null);tile.onerror=()=>{const error=Error('Изображение тайла повреждено.');error.requestId=response.headers.get('X-Request-Id');finish(error)};
+   tile.src=state.objectUrl;
+  }).catch(error=>{if(error.name==='AbortError'){finish(error);return}finish(error)});
+  return tile;
+ };
+ layer.on('tileunload',event=>{const state=requests.get(event.tile);if(!state)return;state.controller.abort();if(state.objectUrl)URL.revokeObjectURL(state.objectUrl);requests.delete(event.tile)});
+ return layer;
+}
+for(const def of catalog){
+ const layer=makeWmsTileLayer(def);
  const label=document.createElement('label');label.className='layer';
  const input=document.createElement('input');input.type='checkbox';input.checked=!!def.on;label.append(input,document.createTextNode(def.name));const state=document.createElement('span');state.textContent='—';label.append(state);$('layers').append(label);
  const set=()=>{if(input.checked){layer.addTo(map);state.textContent=map.getZoom()<12?'z ≥ 12':'загрузка'}else{map.removeLayer(layer);state.textContent='выкл.'}};
- let errors=0;layer.on('loading',()=>{errors=0;state.textContent='загрузка'});layer.on('tileerror',()=>{errors++;state.textContent='ошибка';if(errors===1)status('WMS: тайл не загружен. Возможны ограничение частоты или недоступность НСПД; после короткого Retry-After шлюз делает одну повторную попытку.')});layer.on('load',()=>{state.textContent=errors?'ошибка ('+errors+')':'ответ получен'});input.onchange=set;set();raster.set(def.id,{def,layer,input,state});
+ let errors=0;layer.on('loading',()=>{errors=0;state.textContent='загрузка'});layer.on('tileerror',event=>{if(event.error?.name==='AbortError')return;errors++;state.textContent='ошибка';if(errors===1)status('WMS: '+describeError(event.error||Error('Не удалось загрузить тайл НСПД.')))});layer.on('load',()=>{state.textContent=errors?'ошибка ('+errors+')':'ответ получен'});input.onchange=set;set();raster.set(def.id,{def,layer,input,state});
 }
 $('opacity').oninput=()=>raster.forEach(x=>x.layer.setOpacity(Number($('opacity').value)));
 function popup(f){const box=document.createElement('dl'),p=f.properties||{};const values={...p,...(p.options||{})};for(const [k,v] of Object.entries(values)){if(v==null||typeof v==='object')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=String(v);box.append(dt,dd)}return box;}
@@ -37,8 +59,29 @@ let controller=null;
 function abort(){controller?.abort();controller=null}
 $('cancel').onclick=()=>{abort();status('Запрос отменён. Уже полученные объекты сохранены.')};
 $('clear').onclick=()=>{abort();stored.clear();vectors.clearLayers();$('count').textContent='Векторных объектов: 0';status('Векторные данные очищены.')};
-async function run(fn){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted){if(e.code===429)status('НСПД ограничил частоту запросов (429). Шлюз выдерживает Retry-After перед следующими запросами; этот запрос не повторялся автоматически. '+(e.retryAfter?'Retry-After: '+e.retryAfter+'. ':'')+'Уже загруженные данные сохранены.');else if(e.code===503)status('Шлюз или НСПД временно перегружен (503). Повторите запрос позже. Уже загруженные данные сохранены.');else status('Ошибка: '+e.message+'\nЕсли не настроен HTTPS-шлюз НСПД, подключите его в разделе «Соединение». При HTTP 401/403 проверьте разрешение доступа у поставщика. Уже загруженные данные сохранены.')}}finally{if(controller===c)controller=null}}
-async function json(url,signal,options={}){const r=await fetch(url,{...options,signal,credentials:'omit',headers:{Accept:'application/json',...options.headers}});if(!r.ok){const e=Error('HTTP '+r.status);e.code=r.status;e.retryAfter=r.headers.get('Retry-After');throw e}return r.json()}
+function describeError(e){
+ const id=e.requestId?' Запрос: '+e.requestId+'.':'';
+ const retry=e.retryAfter?' Повторите после: '+e.retryAfter+'.':'';
+ const saved=' Уже загруженные данные сохранены.';
+ if(e.code===401||e.code===403)return 'Доступ к НСПД запрещён ('+e.code+'). Проверьте права доступа у поставщика.'+id+saved;
+ if(e.code===429)return 'НСПД ограничил частоту запросов. Шлюз не повторял запрос автоматически.'+retry+id+saved;
+ if(e.code===503)return (e.message||'НСПД временно недоступен.')+retry+id+saved;
+ if(e.code===504||e.errorCode==='ETIMEDOUT'||e.errorCode==='TIMEOUT')return 'Истекло время ожидания ответа НСПД. Попробуйте позже.'+id+saved;
+ if(e.code>=500)return (e.message||'Шлюз не получил корректный ответ от НСПД.')+id+saved;
+ if(e.code>=400)return (e.message||'НСПД отклонил запрос ('+e.code+').')+id+saved;
+ if(e.name==='SyntaxError')return 'НСПД вернул данные в неизвестном формате.'+id+saved;
+ if(e.name==='TypeError')return 'Не удалось соединиться со шлюзом НСПД. Проверьте адрес шлюза, HTTPS и доступность сети.'+id+saved;
+ return (e.message||'Неизвестная ошибка запроса.')+id+saved;
+}
+async function run(fn){abort();const c=new AbortController();controller=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted)status(describeError(e))}finally{if(controller===c)controller=null}}
+async function json(url,signal,options={}){
+ const r=await fetch(url,{...options,signal,credentials:'omit',headers:{Accept:'application/json',...options.headers}});
+ const requestId=r.headers.get('X-Request-Id');let data=null;
+ try{data=await r.json()}catch{}
+ if(!r.ok){const e=Error(typeof data?.message==='string'?data.message:'HTTP '+r.status);e.code=r.status;e.retryAfter=r.headers.get('Retry-After');e.requestId=data?.requestId||requestId;e.errorCode=data?.errorCode;e.upstreamStatus=data?.upstreamStatus;throw e}
+ if(data===null)throw Object.assign(Error('НСПД вернул некорректный JSON.'),{requestId});
+ return data;
+}
 function delay(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted)return reject(new DOMException('Aborted','AbortError'));const t=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve()},ms);function cancel(){clearTimeout(t);reject(new DOMException('Aborted','AbortError'))}signal.addEventListener('abort',cancel,{once:true})})}
 $('search').onsubmit=e=>{e.preventDefault();const q=$('query').value.trim();const m=q.match(/^(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)$/);if(m){const [a,b]=m.slice(1).map(Number);if(Math.abs(a)>85||Math.abs(b)>180)return status('Недопустимые координаты.');map.setView([a,b],17);return status('Переход к координатам.')}run(async signal=>{status('Поиск НСПД…');const body=await json(params(root+'/api/geoportal/v2/search/geoportal',{thematicSearchId:1,query:q}),signal);const result=extractFeatures(body);add(result.features);if(result.features.length){const group=L.geoJSON(featureCollection(result.features));map.fitBounds(group.getBounds(),{maxZoom:18,padding:[30,30]})}status('НСПД: '+result.features.length+' с геометрией, '+result.omitted+' пропущено. Полнота не подтверждена.')})};
 $('area').onclick=()=>run(async signal=>{
@@ -49,7 +92,7 @@ $('area').onclick=()=>run(async signal=>{
  for(const d of categories){const queue=[{bounds,depth:0}];while(queue.length){
  if(++requests>20){status('Достигнут бюджет 20 запросов. Данные частичные; уменьшите область.');return}
  const item=queue.shift();status('НСПД · '+d.name+' · запрос '+requests+' · объектов '+total);if(requests>1)await delay(1100,signal);
- let data;try{data=await json(root+'/api/geoportal/v1/intersects',signal,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(nspdBody(item.bounds,d.category))})}catch(e){if([413,422].includes(e.code)&&item.depth<3){queue.unshift(...splitBounds(item.bounds).map(bounds=>({bounds,depth:item.depth+1})));continue}throw e}
+ let data;try{data=await json(root+'/api/geoportal/v1/intersects?typeIntersect=fullObject',signal,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(nspdBody(item.bounds,d.category))})}catch(e){if([413,422].includes(e.code)&&item.depth<3){queue.unshift(...splitBounds(item.bounds).map(bounds=>({bounds,depth:item.depth+1})));continue}throw e}
  const r=extractFeatures(data);add(r.features);total+=r.features.length;omitted+=r.omitted;
  const limited=!!(data.exceededTransferLimit||data.data?.exceededTransferLimit||data.truncated||data.data?.truncated);
  if(limited&&item.depth<3)queue.unshift(...splitBounds(item.bounds).map(bounds=>({bounds,depth:item.depth+1})));else if(limited)uncertain++;
@@ -72,7 +115,7 @@ map.on('click',async e=>{
  const active=[...raster.values()].filter(x=>x.input.checked&&x.def.category);if(!active.length)return;
  const s=map.getSize(),b=map.getBounds(),bounds=[...project([b.getWest(),b.getSouth()]),...project([b.getEast(),b.getNorth()])],p=map.latLngToContainerPoint(e.latlng);
  const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
- try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения по точке (не полный список области).';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+err.message+' (возможен CORS или запрет сервиса).';pop.update()}}
+ try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения по точке (не полный список области).';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
 });
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>25*1024*1024)throw Error('Файл больше 25 МБ');let data=JSON.parse(await f.text());if(data.type==='Feature')data=featureCollection([data]);const r=extractFeatures(data,4326,'import');add(r.features);if(r.features.length)map.fitBounds(L.geoJSON(featureCollection(r.features)).getBounds(),{maxZoom:18});status('Импорт: '+r.features.length+' объектов; пропущено '+r.omitted)}catch(err){status('Импорт: '+err.message)}finally{e.target.value=''}};
 $('export').onclick=()=>{if(!stored.size)return status('Нет векторных объектов для экспорта. WMS — изображения.');const blob=new Blob([JSON.stringify(featureCollection([...stored.values()]),null,2)],{type:'application/geo+json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='cadastre-map.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};

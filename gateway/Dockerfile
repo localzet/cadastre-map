@@ -1,8 +1,10 @@
 FROM node:22-alpine
 WORKDIR /app
 COPY gateway/server.mjs ./gateway/server.mjs
+COPY gateway/certs/russian_trusted_root_ca.crt ./gateway/certs/russian_trusted_root_ca.crt
 COPY site ./site
 ENV HOST=0.0.0.0
+ENV NODE_EXTRA_CA_CERTS=/app/gateway/certs/russian_trusted_root_ca.crt
 USER node
 EXPOSE 8080
 CMD ["node","gateway/server.mjs"]

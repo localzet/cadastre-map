@@ -1,0 +1,34 @@
+{
+  "version": "LES 2.0",
+  "taskId": "20261207-nspd-integration",
+  "mode": "DELIVER",
+  "title": "Отладка интеграции с НСПД / Росреестром",
+  "baseline": {
+    "head": "1910977",
+    "branch": "main",
+    "dirtyPaths": [],
+    "compose": "gateway healthy on 127.0.0.1:8081",
+    "reproduction": "WMS 36048/36049, intersects и search возвращали 502 SELF_SIGNED_CERT_IN_CHAIN; DNS работал"
+  },
+  "requirements": [
+    {"id":"FR-ROOT-CAUSE","status":"done","evidence":"В Docker Node TLS завершался SELF_SIGNED_CERT_IN_CHAIN; host curl отвергал ту же цепочку. Сверен SHA-256 Russian Trusted Root CA с сертификатом в цепочке NSPD."},
+    {"id":"FR-GATEWAY-DIAGNOSTICS","status":"done","evidence":"JSON envelope и заголовки содержат request ID, operation, errorCode, upstream status/type, Retry-After и число попыток; JSON/XML ошибки читаемы; лог не содержит URL/query/body."},
+    {"id":"FR-WMS","status":"done","evidence":"Реальные GetMap 36048/36049 вернули валидные PNG; GetFeatureInfo 36049 вернул JSON. Browser screenshot показал тайлы, zoom 16→15→16 отработал."},
+    {"id":"FR-INTERSECTS","status":"done","evidence":"Фактический контракт требует typeIntersect=fullObject. Реальный Gateway POST вернул HTTP 200 и 135 features для тестового bbox."},
+    {"id":"FR-SEARCH","status":"done","evidence":"Реальный search/geoportal вернул HTTP 200 и 160 результатов для query Москва."},
+    {"id":"FR-OSM-DEPENDENCY","status":"done","evidence":"osmtogeojson 3.0.0-beta.5 закреплён локально с MIT license и SHA-256. В Node VM преобразовал минимальный OSM way в Polygon; HTTP resource route возвращает 200. Overpass endpoint при прямой проверке вернул 406, live OSM fetch не подтверждён."},
+    {"id":"NFR-QUEUE-CACHE-CANCEL","status":"done","evidence":"Тесты общей очереди, cache HIT/MISS, Retry-After, отмены queued/active запросов, лимита размера и одновременных WMS слоёв."},
+    {"id":"NFR-TESTS-BUILD","status":"done","evidence":"25 node:test passed; node --check всех JS/MJS; docker compose config; Docker build и healthy runtime."}
+  ],
+  "checks": [
+    {"command":"node --test tests/*.test.mjs","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0,"result":"25 passed, 0 failed"},
+    {"command":"for f in $(rg --files -g '*.mjs' -g '*.js'); do node --check \"$f\" || exit 1; done","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0},
+    {"command":"git diff --check","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0},
+    {"command":"docker compose config --quiet && CADASTRE_PORT=8081 docker compose up -d --build","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0,"result":"gateway healthy on 127.0.0.1:8081"},
+    {"command":"curl http://127.0.0.1:8081/health","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0},
+    {"command":"Live NSPD: GetMap 36048/36049, GetFeatureInfo, intersects?typeIntersect=fullObject, search","cwd":"/home/zorin/cadastre-map","status":"PASS","exitCode":0,"result":"All HTTP 200; images had PNG signature; GetFeatureInfo 1 feature; intersects 135; search 160"},
+    {"command":"Overpass live query for generic Moscow bbox","cwd":"/home/zorin/cadastre-map","status":"UNVERIFIED","exitCode":22,"result":"Provider returned HTTP 406; no live Overpass result claimed"}
+  ],
+  "publication": "LOCAL ONLY; no commit, push, PR, staging, or production deployment",
+  "validator": {"status":"UNAVAILABLE","reason":"scripts/les_state.py is not present in the repository; this state file was recorded manually"}
+}

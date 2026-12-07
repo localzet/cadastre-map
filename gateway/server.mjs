@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
@@ -7,7 +8,9 @@ const assets=new Map([
  ['/',['index.html','text/html']],['/index.html',['index.html','text/html']],
  ['/style.css',['style.css','text/css']],['/app.mjs',['app.mjs','text/javascript']],
  ['/core.mjs',['core.mjs','text/javascript']],['/config.mjs',['config.mjs','text/javascript']],
- ['/favicon.svg',['favicon.svg','image/svg+xml']]
+ ['/favicon.svg',['favicon.svg','image/svg+xml']],
+ ['/vendor/osmtogeojson-3.0.0-beta.5.js',['vendor/osmtogeojson-3.0.0-beta.5.js','text/javascript']],
+ ['/vendor/osmtogeojson-LICENSE.txt',['vendor/osmtogeojson-LICENSE.txt','text/plain']]
 ]);
 const host='https://nspd.gov.ru';
 const origins=new Set((process.env.ALLOWED_ORIGINS||'https://localzet.github.io').split(',').map(s=>s.trim()).filter(Boolean));
@@ -80,6 +83,8 @@ export function route(url,method){
   const operation=(p.get('REQUEST')||'').toUpperCase();
   if(!['GETMAP','GETFEATUREINFO'].includes(operation))return null;
   if(p.get('LAYERS')!==layer[1]||operation==='GETFEATUREINFO'&&p.get('QUERY_LAYERS')!==layer[1])return null;
+  if(p.get('SERVICE')!=='WMS'||p.get('VERSION')!=='1.3.0'||p.get('CRS')!=='EPSG:3857'||p.get('FORMAT')!=='image/png')return null;
+  if(operation==='GETFEATUREINFO'&&p.get('INFO_FORMAT')!=='application/json')return null;
   const keys=new Set(['SERVICE','VERSION','REQUEST','LAYERS','QUERY_LAYERS','STYLES','FORMAT','TRANSPARENT','CRS','SRS','BBOX','WIDTH','HEIGHT','I','J','X','Y','INFO_FORMAT','FEATURE_COUNT','EXCEPTIONS']);
   if([...p.keys()].some(k=>!keys.has(k)))return null;
   const width=Number(p.get('WIDTH')),height=Number(p.get('HEIGHT'));
@@ -89,13 +94,62 @@ export function route(url,method){
   return {layer:layer[1],path:url.pathname,query:url.search,operation,cacheable:operation==='GETMAP'};
  }
  if(url.pathname==='/api/geoportal/v2/search/geoportal'&&method==='GET'&&[...url.searchParams.keys()].every(k=>['thematicSearchId','query'].includes(k))&&(url.searchParams.get('query')||'').length<=256)return {path:url.pathname,query:url.search,operation:'SEARCH',cacheable:false};
- if(url.pathname==='/api/geoportal/v1/intersects'&&method==='POST'&&!url.search)return {path:url.pathname,query:'',operation:'INTERSECTS',cacheable:false};
+ if(url.pathname==='/api/geoportal/v1/intersects'&&method==='POST'&&url.searchParams.size===1&&url.searchParams.get('typeIntersect')==='fullObject')return {path:url.pathname,query:url.search,operation:'INTERSECTS',cacheable:false};
  return null;
 }
-function send(res,code,message,headers={}){
+function send(res,code,message,headers={},payload){
  if(res.headersSent){res.destroy();return}
  res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});
- res.end(JSON.stringify({ok:code>=200&&code<300,message}));
+ res.end(JSON.stringify(payload??{ok:code>=200&&code<300,message}));
+}
+function diagnosticHeaders(context,extra={}){
+ return {'X-Request-Id':context.requestId,'X-Gateway-Operation':context.operation,
+  ...(extra.upstreamStatus!=null?{'X-Upstream-Status':String(extra.upstreamStatus)}:{}),
+  ...(extra.upstreamContentType?{'X-Upstream-Content-Type':extra.upstreamContentType}:{}),
+  ...(extra.retryAfter!=null?{'X-Upstream-Retry-After':String(extra.retryAfter)}:{}),
+  ...(extra.attempts?.length?{'X-Upstream-Attempt-Count':String(extra.attempts.length)}:{})};
+}
+function logRequest(entry){console.info(JSON.stringify({event:'upstream_request',...entry}));}
+function sendApi(res,code,message,context,extra={}){
+ const payload={ok:false,message,requestId:context.requestId,operation:context.operation,errorCode:extra.errorCode||'UPSTREAM_ERROR',upstreamStatus:extra.upstreamStatus??null};
+ if(extra.retryAfter!=null)payload.retryAfter=extra.retryAfter;
+ const headers={...diagnosticHeaders(context,extra),...(extra.retryAfter!=null?{'Retry-After':String(extra.retryAfter)}:{}),...(extra.headers||{})};
+ logRequest({...context,durationMs:Date.now()-context.startedAt,status:code,upstreamStatus:payload.upstreamStatus,contentType:'application/json',upstreamContentType:extra.upstreamContentType,responseBytes:extra.responseBytes,errorCode:payload.errorCode,retryAfter:extra.retryAfter,attempts:extra.attempts,cache:extra.cache||'BYPASS'});
+ return send(res,code,payload.message,headers,payload);
+}
+function errorCode(error){
+ let e=error;for(let i=0;e&&i<4;i++,e=e.cause){if(e.code)return String(e.code);}
+ return error?.name==='AbortError'?'ABORTED':error?.name||'NETWORK_ERROR';
+}
+function decodeXmlText(value){
+ return value.replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi,entity=>{
+  const named={'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"};
+  if(named[entity.toLowerCase()])return named[entity.toLowerCase()];
+  const n=entity[2]?.toLowerCase()==='x'?parseInt(entity.slice(3,-1),16):parseInt(entity.slice(2,-1),10);
+  return Number.isInteger(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):'';
+ }).replace(/\s+/g,' ').trim().slice(0,500);
+}
+function ogcException(bytes){
+ const xml=bytes.toString('utf8');
+ if(!/<(?:\w+:)?(?:ServiceExceptionReport|ExceptionReport)\b/i.test(xml))return null;
+ const match=xml.match(/<(?:\w+:)?(?:ServiceException|ExceptionText)\b[^>]*>([\s\S]*?)<\/(?:\w+:)?(?:ServiceException|ExceptionText)>/i);
+ return decodeXmlText(match?.[1]||'НСПД вернул OGC ServiceException.');
+}
+function upstreamJsonError(bytes,includeMessage=false){
+ try{const data=JSON.parse(bytes.toString('utf8'));const err=data?.error??data?.errors;
+  if(!err&&!includeMessage)return null;
+  if(!err&&includeMessage){const message=data?.message??data?.detail??data?.description??data?.errorMessage;if(typeof message==='string')return message.slice(0,500)}
+  if(!err)return null;
+  if(typeof err==='string')return err.slice(0,500);
+  const message=err.message??err.description??err.detail??err.title;
+  return typeof message==='string'?message.slice(0,500):'НСПД вернул ошибку JSON.';
+ }catch{return null}
+}
+function validImage(bytes,type){
+ if(/^image\/png(?:;|$)/i.test(type))return bytes.length>=8&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+ if(/^image\/jpeg(?:;|$)/i.test(type))return bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+ if(/^image\/webp(?:;|$)/i.test(type))return bytes.length>=12&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
+ return false;
 }
 function cors(req,res){
  const origin=req.headers.origin;
@@ -108,6 +162,7 @@ function cors(req,res){
  if(origin)res.setHeader('Access-Control-Allow-Origin',origin);
  res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
  res.setHeader('Access-Control-Allow-Headers','Content-Type, Accept');
+ res.setHeader('Access-Control-Expose-Headers','X-Request-Id, X-Gateway-Operation, X-Upstream-Status, X-Upstream-Content-Type, X-Upstream-Retry-After, X-Upstream-Attempt-Count, X-Cadastre-Cache, Retry-After');
  res.setHeader('Access-Control-Max-Age','600');
  return true;
 }
@@ -133,7 +188,7 @@ async function readBounded(response,maxBytes){
  const chunks=[];let size=0;
  for await(const chunk of response.body){
   const part=Buffer.from(chunk);size+=part.length;
-  if(size>maxBytes)throw Error('Upstream response too large');
+  if(size>maxBytes){const error=Error('Upstream response too large');error.code='UPSTREAM_RESPONSE_TOO_LARGE';throw error}
   chunks.push(part);
  }
  return Buffer.concat(chunks,size);
@@ -188,6 +243,7 @@ export function createGatewayServer({
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
   const target=route(url,req.method);
   if(!target)return send(res,404,'Route not allowed');
+  const context={requestId:randomUUID(),operation:target.operation==='GETMAP'||target.operation==='GETFEATUREINFO'?'WMS':target.operation,operationDetail:target.operation,startedAt:Date.now(),layer:target.layer};
   let payload;
   if(req.method==='POST'){
    if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,'JSON expected');
@@ -198,20 +254,30 @@ export function createGatewayServer({
    const cached=getCached(key);
    if(cached){
     const remaining=Math.max(0,Math.floor((cached.expiresAt-Date.now())/1000));
-    res.writeHead(200,{'Content-Type':cached.type,'Content-Length':cached.body.length,'Cache-Control':'public, max-age='+remaining,'X-Cadastre-Cache':'HIT','X-Content-Type-Options':'nosniff'});
+    const headers={...diagnosticHeaders(context,{upstreamStatus:200,upstreamContentType:cached.type}), 'Content-Type':cached.type,'Content-Length':cached.body.length,'Cache-Control':'public, max-age='+remaining,'X-Cadastre-Cache':'HIT','X-Content-Type-Options':'nosniff'};
+    logRequest({...context,durationMs:Date.now()-context.startedAt,status:200,upstreamStatus:200,contentType:cached.type,responseBytes:cached.body.length,cache:'HIT'});
+    res.writeHead(200,headers);
     return res.end(cached.body);
    }
   }
   const disconnected=new AbortController();
   res.on('close',()=>{if(!res.writableFinished)disconnected.abort()});
   const requestSignal=AbortSignal.any([disconnected.signal,AbortSignal.timeout(120000)]);
-  let result;
+  let result;const attempts=[],attemptInfo=new WeakMap();
   try{
    result=await scheduler.schedule(async()=>{
-    const fetchOnce=()=>fetchImpl(base+target.path+target.query,{
-     method:req.method,headers:upstreamHeaders(target.layer,req.method),body:payload,
-     redirect:'manual',signal:requestSignal
-    });
+    const fetchOnce=async()=>{
+     const startedAt=Date.now(),attempt=attempts.length+1;
+     try{
+      const upstream=await fetchImpl(base+target.path+target.query,{
+       method:req.method,headers:upstreamHeaders(target.layer,req.method),body:payload,
+       redirect:'manual',signal:requestSignal
+      });
+      const info={attempt,durationMs:Date.now()-startedAt,upstreamStatus:upstream.status,contentType:upstream.headers.get('content-type'),retryAfter:upstream.headers.get('retry-after')||undefined,responseBytes:Number(upstream.headers.get('content-length'))||null};
+      attempts.push(info);attemptInfo.set(upstream,info);return upstream;
+     }catch(error){attempts.push({attempt,durationMs:Date.now()-startedAt,errorCode:errorCode(error)});throw error}
+    };
+    const recordSize=(upstream,bytes)=>{const info=attemptInfo.get(upstream);if(info)info.responseBytes=bytes.length};
     let upstream=await fetchOnce();
     if(upstream.status===429||upstream.status===503){
      const retryMs=parseRetryAfter(upstream.headers.get('retry-after'))??retryAfterDefaultMs;
@@ -219,7 +285,7 @@ export function createGatewayServer({
      // A failed WMS image tile is not retried by Leaflet. Respect short provider
      // cooldowns and retry that idempotent GET once; never retry POST/search calls.
      if(target.cacheable&&retryMs<=10000){
-      await discard(upstream);
+      const retryBytes=await readBounded(upstream,MAX_BYTES);recordSize(upstream,retryBytes);
       await waitFor(retryMs,requestSignal);
       upstream=await fetchOnce();
       if(upstream.status===429||upstream.status===503){
@@ -227,44 +293,72 @@ export function createGatewayServer({
        scheduler.block(nextRetry);
       }
      }else{
-      await discard(upstream);return {upstream,kind:'retry'};
+      const type=upstream.headers.get('content-type')||'';
+      const bytes=await readBounded(upstream,MAX_BYTES);recordSize(upstream,bytes);
+      return {upstream,type,bytes,kind:'retry'};
      }
     }
-    if(upstream.status===429||upstream.status===503){await discard(upstream);return {upstream,kind:'retry'}}
-    if(upstream.status>=300&&upstream.status<400){await discard(upstream);return {upstream,kind:'redirect'}}
-    if(upstream.status===401||upstream.status===403){await discard(upstream);return {upstream,kind:'denied'}}
-    if(!upstream.ok){await discard(upstream);return {upstream,kind:'status'}}
-    const type=upstream.headers.get('content-type')||'application/octet-stream';
-    if(!/^(image\/(png|jpeg|webp)|application\/(json|geo\+json|xml|vnd\.ogc\.[\w.+-]+)|text\/(xml|plain))(?:;|$)/i.test(type)){
-     await discard(upstream);return {upstream,kind:'content'};
-    }
+    const type=upstream.headers.get('content-type')||'';
     const length=Number(upstream.headers.get('content-length'));
-    if(Number.isFinite(length)&&length>MAX_BYTES){await discard(upstream);return {upstream,kind:'size'}}
+    if(Number.isFinite(length)&&length>MAX_BYTES){await discard(upstream);return {upstream,type,kind:'size'}}
+    if(upstream.status>=300&&upstream.status<400){await discard(upstream);return {upstream,type,kind:'redirect'}}
+    if(upstream.status===429||upstream.status===503||upstream.status===401||upstream.status===403||!upstream.ok){
+     const bytes=await readBounded(upstream,MAX_BYTES);
+     recordSize(upstream,bytes);
+     const ogc=ogcException(bytes),jsonMessage=/json/i.test(type)?upstreamJsonError(bytes,true):null;
+     return {upstream,type,bytes,responseBytes:bytes.length,kind:ogc?'ogc':upstream.status===429||upstream.status===503?'retry':upstream.status===401||upstream.status===403?'denied':'status',...(ogc?{message:ogc}:jsonMessage?{message:jsonMessage}:{})};
+    }
+    const responseType=type||'application/octet-stream';
+    if(!/^(image\/(png|jpeg|webp)|application\/(json|geo\+json|xml|vnd\.ogc\.[\w.+-]+)|text\/(xml|plain))(?:;|$)/i.test(responseType)){
+     await discard(upstream);return {upstream,type:responseType,kind:'content'};
+    }
     const bytes=await readBounded(upstream,MAX_BYTES);
-    if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(type))putCached(key,{type,body:bytes});
-    return {upstream,type,bytes,kind:'ok'};
+    recordSize(upstream,bytes);
+    const ogc=ogcException(bytes);
+    if(ogc)return {upstream,type:responseType,bytes,kind:'ogc',message:ogc};
+    const jsonType=/^(application\/(json|geo\+json)|text\/plain)(?:;|$)/i.test(responseType);
+    if(jsonType&&upstream.status===200){
+     try{JSON.parse(bytes.toString('utf8'))}catch{return {upstream,type:responseType,bytes,kind:'json'}}
+     const message=upstreamJsonError(bytes);if(message)return {upstream,type:responseType,bytes,kind:'upstreamJson',message};
+    }
+    if(target.operation==='GETMAP'&&!validImage(bytes,responseType))return {upstream,type:responseType,bytes,kind:'image'};
+    if(target.operation!=='GETMAP'&&!jsonType)return {upstream,type:responseType,bytes,kind:'content'};
+    if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(responseType))putCached(key,{type:responseType,body:bytes});
+    return {upstream,type:responseType,bytes,kind:'ok'};
    },requestSignal);
   }catch(e){
    if(disconnected.signal.aborted||res.destroyed)return;
-   if(requestSignal.aborted)return send(res,504,'Upstream request timed out');
-   if(e.code==='QUEUE_FULL')return send(res,503,'Upstream queue is full; retry later',{'Retry-After':'5'});
-   return send(res,502,e.message==='Upstream response too large'?'Upstream response too large':'Upstream unavailable: '+(e.cause?.code||e.name||'network error'));
+   const code=e.code==='QUEUE_FULL'?'QUEUE_FULL':errorCode(e);
+   if(code==='QUEUE_FULL')return sendApi(res,503,'Очередь запросов к НСПД заполнена. Повторите позже.',context,{errorCode:code,retryAfter:'5',attempts});
+   if(code==='UPSTREAM_RESPONSE_TOO_LARGE')return sendApi(res,502,'Ответ НСПД превысил допустимый размер.',context,{errorCode:code,attempts});
+   if(requestSignal.aborted||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','ESOCKETTIMEDOUT'].includes(code))return sendApi(res,504,'Истекло время ожидания ответа НСПД.',context,{errorCode:requestSignal.aborted?'UPSTREAM_TIMEOUT':code,attempts});
+   const status=502;
+   const tlsError=/TLS|SSL|CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code);
+   const message=tlsError?'Не удалось проверить TLS-сертификат НСПД ('+code+').':code==='ENOTFOUND'||code==='EAI_AGAIN'?'Не удалось разрешить DNS-имя НСПД.':code==='ECONNREFUSED'?'НСПД отклонил сетевое соединение.':code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT'?'Истекло время сетевого ожидания НСПД.':'Сетевое соединение с НСПД не установлено ('+code+').';
+   return sendApi(res,status,message,context,{errorCode:code,attempts});
   }
   const {upstream,type,bytes,kind}=result;
-  if(kind==='redirect')return send(res,502,'Unexpected upstream redirect');
-  if(kind==='denied')return send(res,upstream.status,'Upstream denied access; verify provider permissions',{'X-Upstream-Status':String(upstream.status)});
+  const upstreamStatus=upstream?.status, retryAfter=upstream?.headers.get('retry-after')||[...attempts].reverse().find(item=>item.retryAfter)?.retryAfter;
+  const extra={upstreamStatus,upstreamContentType:type,retryAfter,responseBytes:result.responseBytes??bytes?.length,attempts,cache:key?'MISS':'BYPASS'};
+  if(kind==='redirect')return sendApi(res,502,'НСПД вернул перенаправление вместо API-ответа.',context,{...extra,errorCode:'UPSTREAM_REDIRECT'});
+  if(kind==='denied')return sendApi(res,upstream.status,result.message||'НСПД запретил доступ к запросу.',context,{...extra,errorCode:'UPSTREAM_ACCESS_DENIED'});
   if(kind==='retry'){
-   const retry=upstream.headers.get('retry-after')||String(Math.ceil(retryAfterDefaultMs/1000));
-   return send(res,upstream.status,upstream.status===429?'Provider rate limit reached; gateway paused queued requests':'Provider temporarily unavailable; gateway paused queued requests',{'Retry-After':retry,'X-Upstream-Status':String(upstream.status)});
+   const retry=retryAfter||String(Math.ceil(retryAfterDefaultMs/1000));
+   return sendApi(res,upstream.status,result.message||(upstream.status===429?'НСПД ограничил частоту запросов.':'НСПД временно недоступен.'),context,{...extra,retryAfter:retry,errorCode:upstream.status===429?'UPSTREAM_RATE_LIMIT':'UPSTREAM_UNAVAILABLE'});
   }
-  if(kind==='status')return send(res,upstream.status,'Upstream HTTP '+upstream.status,{'X-Upstream-Status':String(upstream.status)});
-  if(kind==='content')return send(res,502,'Unexpected upstream content type');
-  if(kind==='size')return send(res,502,'Upstream response too large');
-  const headers={'Content-Type':type,'Content-Length':bytes.length,'X-Content-Type-Options':'nosniff'};
+  if(kind==='status')return sendApi(res,upstream.status||502,result.message||'Ошибка НСПД HTTP '+upstream.status+'.',context,{...extra,errorCode:'UPSTREAM_HTTP_ERROR'});
+  if(kind==='ogc')return sendApi(res,502,'Ошибка WMS: '+result.message,context,{...extra,errorCode:'OGC_SERVICE_EXCEPTION'});
+  if(kind==='upstreamJson')return sendApi(res,upstreamStatus||502,result.message,context,{...extra,errorCode:'UPSTREAM_JSON_ERROR'});
+  if(kind==='json')return sendApi(res,502,'НСПД вернул некорректный JSON.',context,{...extra,errorCode:'INVALID_UPSTREAM_JSON'});
+  if(kind==='image')return sendApi(res,502,'НСПД вернул некорректное изображение WMS.',context,{...extra,errorCode:'INVALID_WMS_IMAGE'});
+  if(kind==='content')return sendApi(res,502,'НСПД вернул неподдерживаемый Content-Type.',context,{...extra,errorCode:'INVALID_UPSTREAM_CONTENT_TYPE'});
+  if(kind==='size')return sendApi(res,502,'Ответ НСПД превысил допустимый размер.',context,{...extra,errorCode:'UPSTREAM_RESPONSE_TOO_LARGE'});
+  const headers={...diagnosticHeaders(context,{...extra}), 'Content-Type':type,'Content-Length':bytes.length,'X-Content-Type-Options':'nosniff'};
   if(key&&upstream.status===200&&/^image\/(png|jpeg|webp)(?:;|$)/i.test(type)){
    if(cacheTtlMs&&cacheMaxBytes){headers['Cache-Control']='public, max-age='+Math.floor(cacheTtlMs/1000);headers['X-Cadastre-Cache']='MISS'}
    else headers['Cache-Control']='no-store';
   }else headers['Cache-Control']='no-store';
+  logRequest({...context,durationMs:Date.now()-context.startedAt,status:upstream.status,upstreamStatus,contentType:type,responseBytes:bytes.length,retryAfter,attempts,cache:key&&upstream.status===200?'MISS':'BYPASS'});
   res.writeHead(upstream.status,headers);return res.end(bytes);
  });
  return {server,scheduler,cacheStats:()=>({entries:cache.size,bytes:cacheBytes})};
