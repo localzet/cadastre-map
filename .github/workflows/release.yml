@@ -1,0 +1,88 @@
+name: Publish stand release candidate
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION']
+  workflow_dispatch:
+    inputs:
+      index_run:
+        description: 'Successful regional Overture index workflow run ID'
+        type: string
+        default: '47870542498'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: stand-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: refs/heads/main
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify release commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - run: node --test tests/*.test.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.index_run || '47870542498' }}
+          name: overture61-sqlite
+          path: data
+      - name: Verify actual regional data through API
+        run: node tests/integration/region-smoke.mjs
+      - name: Verify Docker image with actual regional data
+        run: |
+          docker compose up -d --build --wait --wait-timeout 90
+          curl -fsS http://127.0.0.1:8080/api/data-status | python3 -c 'import json,sys; o=json.load(sys.stdin)["sources"]["overture"]; assert o["status"]=="available" and o["count"]==6454544'
+          curl -fsS 'http://127.0.0.1:8080/api/overture/buildings?bbox=39.704,47.224,39.708,47.228' | python3 -c 'import json,sys; f=json.load(sys.stdin)["features"]; assert f and all(x["properties"]["_geometry"]=="full_geoparquet" for x in f)'
+      - if: always()
+        run: docker compose logs --no-color && docker compose down -v
+      - name: Package exact verified commit
+        run: |
+          version="$(cat VERSION)"
+          test "$version" = "1.0.0-rc.1"
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="cadastre-map-$version/" -o "dist/cadastre-map-$version.tar.gz" HEAD
+          cp RELEASE_NOTES.md dist/
+          (cd dist && sha256sum "cadastre-map-$version.tar.gz" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: dist
+      - name: Publish immutable release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          if gh release view v1.0.0-rc.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          gh release create v1.0.0-rc.1 cadastre-map-1.0.0-rc.1.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Cadastre Map 1.0.0-rc.1" --notes-file RELEASE_NOTES.md
