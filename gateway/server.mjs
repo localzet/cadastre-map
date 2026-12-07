@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {garLookup} from './gar.mjs';
+import {dataStatus} from './data-status.mjs';
 import {housingLookup} from './housing.mjs';
 import {createRegistryService} from './registry.mjs';
 import {overtureLookup} from './overture.mjs';
@@ -253,6 +254,7 @@ export function createGatewayServer({
    return send(res,200,'Gateway ready; upstream not tested',{'X-Upstream-Queue':String(stats.queued),'X-Upstream-Active':String(stats.active)});
   }
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
+  if(url.pathname==='/api/data-status'&&req.method==='GET'&&!url.search)return send(res,200,'',{},dataStatus({gar:garPath,overture:overturePath,housing:housingPath},registry.enabled));
   if(url.pathname==='/api/registry'){
    if(!registry.enabled)return send(res,503,'Серверный реестр не настроен.');
    const operator=registry.authenticate(req.headers.authorization);

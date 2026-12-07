@@ -12,8 +12,24 @@ let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}cat
 let root=defaultRoot;try{root=gateway(saved)||defaultRoot}catch{}
 const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
 $('gateway').value=root===direct?'':root;
-$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;cancelEdit();if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;refreshDataStatus();cancelEdit();if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
 
+let dataStatusAbort;
+async function refreshDataStatus(){
+ dataStatusAbort?.abort();const c=new AbortController();dataStatusAbort=c;const box=$('dataStatus');
+ if(root===direct){box.textContent='Прямой режим. Для проверки локальных индексов подключите шлюз.';return}
+ box.textContent='Проверка индексов…';
+ try{
+  const response=await fetch(root+'/api/data-status',{signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)]),credentials:'omit'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const data=await response.json();if(c.signal.aborted)return;
+  const labels={gar:'ГАР / ФИАС',overture:'Overture (полные контуры)',housing:'ГИС ЖКХ',nspd:'НСПД',osm:'OSM',registry:'Общий реестр'};
+  const states={available:'индекс доступен',missing:'индекс отсутствует',invalid:'индекс повреждён или несовместим',not_checked:'внешний источник не проверялся',configured:'настроен',disabled:'отключён'};
+  box.replaceChildren();
+  for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+s.snapshotDate:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
+ }catch(e){if(!c.signal.aborted)box.textContent='Диагностика шлюза: '+e.message}
+}
+$('dataRefresh').onclick=refreshDataStatus;refreshDataStatus();
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
@@ -210,6 +226,7 @@ function renderDrafts(){
 function cancelEdit(){
  geometryEdit=null;editMarkers.clearLayers();$('editPanel').hidden=true;map.getContainer().style.cursor='';renderDrafts();
 }
+map.getContainer().addEventListener('click',e=>{if(!geometryEdit||e.target.closest('.leaflet-marker-icon,.leaflet-control,.leaflet-popup'))return;e.stopPropagation();const p=map.mouseEventToLatLng(e);if(geometryEdit.points.length<500){geometryEdit.points.push([p.lng,p.lat]);renderEdit()}},true);
 function renderEdit(){
  const e=geometryEdit;if(!e)return;editMarkers.clearLayers();
  const points=e.points;
@@ -224,7 +241,7 @@ function renderEdit(){
 function startEdit(f,rec){
  cancelEdit();const g=rec?.draftGeometry||f.geometry;
  geometryEdit={feature:f,points:g.type==='Polygon'&&g.coordinates.length===1?g.coordinates[0].slice(0,-1).map(p=>[...p]):[],session:remoteRegistry,revision:remoteRegistry?.revision,localState:registry};
- map.closePopup();$('editPanel').hidden=false;$('editNote').value='';map.getContainer().style.cursor='crosshair';renderEdit();
+ map.closePopup();$('editPanel').hidden=false;$('editPanel').scrollIntoView({block:'nearest'});$('editNote').value='';map.getContainer().style.cursor='crosshair';renderEdit();
 }
 $('editUndo').onclick=()=>{geometryEdit?.points.pop();renderEdit()};
 $('editReset').onclick=()=>{if(geometryEdit)geometryEdit.points=[];renderEdit()};
@@ -375,7 +392,7 @@ async function queryCadastreAt(latlng,explicit=false){
  const box=document.createElement('div');box.textContent='НСПД: запрос сведений…';const pop=L.popup().setLatLng(latlng).setContent(box).openOn(map);
  try{for(const {def} of active){const result=extractFeatures(await json(wmsInfo(wms(def.id),def.id,bounds,s.x,s.y,Math.max(0,Math.min(s.x-1,Math.floor(p.x))),Math.max(0,Math.min(s.y-1,Math.floor(p.y)))),c.signal));if(c.signal.aborted)return;const title=document.createElement('strong');title.textContent=def.name+': '+result.features.length;box.append(document.createElement('hr'),title);result.features.forEach(f=>box.append(popup(f)));}box.firstChild.textContent='Сведения НСПД по точке, не подтверждение связи с выбранным зданием. Пустой ответ не доказывает отсутствие записи.';pop.update()}catch(err){if(!c.signal.aborted){box.textContent='Сведения недоступны: '+describeError(err);pop.update()}}
 }
-map.on('click',e=>{if(geometryEdit){if(geometryEdit.points.length<500){geometryEdit.points.push([e.latlng.lng,e.latlng.lat]);renderEdit()}return}queryCadastreAt(e.latlng)});
+map.on('click',e=>{if(!geometryEdit)queryCadastreAt(e.latlng)});
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>25*1024*1024)throw Error('Файл больше 25 МБ');let data=JSON.parse(await f.text());if(data.type==='Feature')data=featureCollection([data]);const r=extractFeatures(data,4326,'import');add(r.features);if(r.features.length)map.fitBounds(L.geoJSON(featureCollection(r.features)).getBounds(),{maxZoom:18});status('Импорт: '+r.features.length+' объектов; пропущено '+r.omitted)}catch(err){status('Импорт: '+err.message)}finally{e.target.value=''}};
 $('export').onclick=()=>{if(!stored.size)return status('Нет векторных объектов для экспорта. WMS — изображения.');const blob=new Blob([JSON.stringify(featureCollection([...stored.values()]),null,2)],{type:'application/geo+json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='cadastre-map.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('locate').onclick=()=>map.locate({setView:true,maxZoom:18});map.on('locationerror',e=>status(e.message));
