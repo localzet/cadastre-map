@@ -9,6 +9,6 @@ export function housingLookup(path,params){
   const m=Object.fromEntries(db.prepare('SELECT key,value FROM metadata').all().map(r=>[r.key,r.value]));
   if(m.schema!=='1'||m.region!=='61')throw Error('Unsupported index');
   const rows=db.prepare('SELECT fias,cadastre,attrs FROM houses WHERE '+(fias?'fias':'cadastre')+'=? LIMIT 21').all(id.toLowerCase());
-  return {status:200,data:{source:m.source,snapshotDate:m.snapshot_date,license:m.license,sourceUrl:m.source_url,matchType:fias?'fias_id':'cadastral_number',items:rows.slice(0,20).map(r=>({fias:r.fias,cadastre:r.cadastre,attributes:JSON.parse(r.attrs)})),truncated:rows.length>20}};
+  return {status:200,data:{source:m.source,snapshotDate:m.snapshot_date,snapshotDateKind:m.snapshot_date_kind||'snapshot',referencePeriod:m.reference_period||null,license:m.license,sourceUrl:m.source_url,matchType:fias?'fias_id':'cadastral_number',items:rows.slice(0,20).map(r=>({fias:r.fias,cadastre:r.cadastre,attributes:JSON.parse(r.attrs)})),truncated:rows.length>20}};
  }catch{return {status:503,message:'Индекс ЖКХ недоступен или имеет несовместимую схему.'}}finally{db?.close()}
 }

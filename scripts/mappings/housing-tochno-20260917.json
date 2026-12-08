@@ -1,0 +1,12 @@
+{
+  "region": "region_name",
+  "address": "full_address",
+  "fias": "fias_id",
+  "cadastre": "cadastral_number",
+  "year": "building_year",
+  "area": "total_area",
+  "wall": "internal_walls_type",
+  "condition": "condition",
+  "wear": "deterioration",
+  "management": "management_organization_name"
+}

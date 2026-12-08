@@ -14,7 +14,7 @@ function inspect(path,def){
   if(m.schema!=='1'||!def.check(m)||!def.tables.every(t=>tables.has(t)))return {status:'invalid'};
   const count=Number(m[def.count]);
   if(!Number.isSafeInteger(count)||count<=0)return {status:'invalid'};
-  return {status:'available',source:m.source||null,count,snapshotDate:m.snapshot_date||null,release:m.release||null,...(m.bounds?{extent:JSON.parse(m.bounds)}:{})};
+  return {status:'available',source:m.source||null,count,snapshotDate:m.snapshot_date||null,snapshotDateKind:m.snapshot_date_kind||'snapshot',referencePeriod:m.reference_period||null,release:m.release||null,...(m.bounds?{extent:JSON.parse(m.bounds)}:{})};
  }catch{return {status:'invalid'}}finally{db?.close()}
 }
 export function dataStatus(paths,registryEnabled){

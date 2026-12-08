@@ -17,3 +17,13 @@ class HousingTest(unittest.TestCase):
             old=out.read_bytes()
             with self.assertRaises(ValueError): housing.build(src,out,{"region":"missing","address":"address","cadastre":"id"},"2026-08-01","GIS ЖКХ","fixture","https://dom.gosuslugi.ru/")
             self.assertEqual(out.read_bytes(),old)
+
+    def test_publication_date_distinguished_from_observation_month(self):
+        with tempfile.TemporaryDirectory() as d:
+            src=Path(d)/"source.csv";out=Path(d)/"housing.sqlite"
+            src.write_text("region;address;id\nРостовская область;Дом 1;61:44:0000001:1\n",encoding="utf-8")
+            mapping={"region":"region","address":"address","cadastre":"id"}
+            meta=housing.build(src,out,mapping,"2026-09-17","GIS ЖКХ / Если быть точным","CC BY 4.0","https://tochno.st/datasets/gisgkh",date_kind="publication",reference_period="2026-08",upstream_sha256="a"*64)
+            self.assertEqual(meta["snapshot_date_kind"],"publication")
+            self.assertEqual(meta["reference_period"],"2026-08")
+            with self.assertRaises(ValueError):housing.build(src,out,mapping,"2026-09-17","GIS ЖКХ / Если быть точным","CC BY 4.0","https://tochno.st/datasets/gisgkh",date_kind="publication")
