@@ -218,3 +218,19 @@ python3 scripts/registry_backup.py backup "$registry_dir/reviews.sqlite" "backup
 
 ## Реальные данные жилищного фонда: Ростовская область
 Лицензированный набор [«Если быть точным»](https://tochno.st/datasets/gisgkh) (ГИС ЖКХ, Минстрой; CC BY 4.0) опубликован 17.09.2026, период сведений — август 2026. Получено 21 725 исходных региональных строк, 33 столбца. Региональный CSV извлечён из оригинального XLSX ZIP, исходный SHA-256 `82c959214ea9d8418dbff9861e63496f501a267c98ac558cdfd0bc29fe7823d0`, SHA-256 CSV `3675f93ea7d2b5688ee9e1c4c6c1b2f45a07ebd5cdb312fd6f63b6aded578e0a`. [Региональный артефакт](https://github.com/localzet/cadastre-map/actions/runs/48017007351/artifacts/16148495404) хранится 7 дней. Атрибуция: «Износ и аварийность многоквартирных домов / Минстрой, ГИС ЖКХ; обработка „Если быть точным“», CC BY 4.0; изменения: региональная фильтрация, преобразование XLSX → CSV → SQLite, выбор справочных атрибутов. Дата публикации не выдаётся за точный день наблюдения. Поля fias_id и cadastral_number интерпретируются как опубликованные идентификаторы; не считаются независимым подтверждением ЕГРН. Строки без валидного идентификатора пропускаются, неоднозначные совпадения сохраняются как множественные результаты. Многоэтажность отсутствует в 33 полях и не выдумывается. См. `scripts/mappings/housing-tochno-20260917.json` и workflow Import verified real housing dataset для фактической приёмки.
+
+## Установка трёх проверенных реальных индексов
+ГАР: официальный полный XML от 08.12.2026, 1 127 708 домов; первичный endpoint метаданных теперь `https://fias-file.nalog.ru/WebServices/Public/GetLastDownloadFileInfo`. [Результат сборки](https://github.com/localzet/cadastre-map/actions/runs/48016336738/artifacts/16147352970). ЖКХ: все 21 725 региональных строк импортированы, 21 725 валидных UUID ФИАС, 21 522 номера формата региона 61, 22 повторяющихся кадастровых ключа оставлены как неоднозначности. [Результат сборки](https://github.com/localzet/cadastre-map/actions/runs/48017584550/artifacts/16147278534). Источники и даты различаются; данные не являются подтверждением актуальных прав. Артефакты временные (до 15 декабря 2026; Overture до 14 декабря), для повторной сборки используйте импортёры.
+
+```sh
+mkdir -p staging
+gh run download 48016336738 --repo localzet/cadastre-map --name gar61-sqlite --dir staging
+gh run download 48017584550 --repo localzet/cadastre-map --name housing61-sqlite --dir staging
+gh run download 47870542498 --repo localzet/cadastre-map --name overture61-sqlite --dir staging
+python3 scripts/install_index.py gar staging/gar61.sqlite --sha256 ede2015f0e121ab4bff8d7cba691f5902657a2b2ff523142efdd5aba81121b44
+python3 scripts/install_index.py housing staging/housing61.sqlite --sha256 94c82e166b6cac2cb7f5abf1033c60ecc6b1dfdaa51f0aa4be788bd9f54c2bb3
+python3 scripts/install_index.py overture staging/overture61.sqlite --sha256 31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/api/data-status
+```
+Контрольные суммы получены из проверенных CI, не являются подписями поставщиков. Для реальной сквозной проверки ГАР/ЖКХ используются независимые наборы, а не значения фикстур; несовпадения не исправляются автоматически. НСПД — отдельный обязательный живой тест на разрешённом целевом шлюзе. Не задавайте фиктивный CADASTRE_GATEWAY_URL.
