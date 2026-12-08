@@ -62,6 +62,15 @@ jobs:
       - run: python3 -m pip install openpyxl==3.1.5
       - run: node tests/integration/acquire-housing.mjs "${{ matrix.source }}"
       - run: python3 tests/integration/acquire-housing-schema.py
+      - if: matrix.source == 'alternative'
+        uses: actions/upload-artifact@v4
+        with:
+          name: housing61-licensed-source
+          path: |
+            staging/housing61-source.csv
+            staging/housing61-source.json
+          if-no-files-found: warn
+          retention-days: 7
       - if: always()
         uses: actions/upload-artifact@v4
         with:
