@@ -116,9 +116,16 @@ try {
  console.log('Shared registry fixture: authenticated remote history and separate local state verified.');
  // Local manual geometry is a separate revision, not a changed original contour.
  await page.locator('#demo').selectOption('rostov');
- const m3=await page.locator('#map').boundingBox();
- await page.mouse.click(m3.x+m3.width/2,m3.y+m3.height/2);
+ // Preview refreshes may reorder source paths, but never cover the comparison interaction plane.
+ await page.locator('#overture').check();
+ await page.waitForFunction(()=>/фрагментов; 0 ошибок тайлов/.test(document.querySelector('#overtureStatus')?.textContent||''),{},{timeout:90000});
+ const comparisonPath=page.locator('.leaflet-comparison-pane path.leaflet-interactive');
+ await comparisonPath.waitFor({state:'visible'});
+ assert.equal(await page.locator('.leaflet-comparison-pane').evaluate(el=>getComputedStyle(el).zIndex),'430');
+ await comparisonPath.click();
+ await page.locator('.leaflet-popup-content').getByText(/Группа контуров/).waitFor();
  await page.getByRole('button',{name:'Редактировать пользовательский контур'}).click();
+ await page.locator('#overture').uncheck();
  await page.locator('#editPanel').waitFor({state:'visible'});
  await page.locator('#editNote').fill('Контур для теста, отдельно от исходного');
  await page.locator('#editSave').click();
