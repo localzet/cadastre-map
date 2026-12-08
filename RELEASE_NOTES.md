@@ -1,4 +1,4 @@
-# Cadastre Map 1.0.0-rc.2
+# Cadastre Map 1.0.0-rc.3
 
 Release candidate of the Rostov demo stand. This is a software release, not a complete cadastral dataset.
 
@@ -9,10 +9,12 @@ Release candidate of the Rostov demo stand. This is a software release, not a co
 - Docker Compose deployment; static Pages frontend.
 - Offline authorized cadastral GeoJSON snapshot with explicit source/date/SHA-256 and independent comparison basis; never mixed with live NSPD.
 - Atomic local index installation, SQLite integrity and schema validation, previous version and coverage protection.
+- Consistent registry backup and non-overwriting offline restoration with checksum verification.
+- Automatic same-origin API selection and configurable Pages gateway, explicit reference-index availability and secure operator token transport.
 - Live source acceptance script and machine-readable report. Actual GAR, housing and live NSPD remain external acceptance gates.
 
 ## Verified inputs
-Overture release 2026-11-18.0: 6,454,544 full buildings in the regional bounding rectangle [38,45.9,44.4,50.4]. The rectangle is not the administrative boundary. SQLite integrity and RTree row counts passed. Regional artifact: https://github.com/localzet/cadastre-map/actions/runs/47870542498/artifacts/16084021259 (expires; regenerate using the importer). Overture/OSM data licenses and attribution apply; no data included in the software archive.
+Overture release 2026-11-18.0: 6,454,544 full buildings in the regional bounding rectangle [38,45.9,44.4,50.4]. The rectangle is not the administrative boundary. SQLite integrity and RTree row counts passed. Previously verified SQLite SHA-256: `31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417` (computed in RC2 CI; not a provider signature). The RC3 workflow requires a matching digest before installation. Regional artifact: https://github.com/localzet/cadastre-map/actions/runs/47870542498/artifacts/16084021259 (expires; regenerate using the importer). Overture/OSM data licenses and attribution apply; no data included in the software archive.
 
 ## Known blockers
 - Official GAR archive requests timed out from CI after metadata discovery. Actual regional GAR database not verified.

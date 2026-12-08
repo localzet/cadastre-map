@@ -9,6 +9,10 @@ on:
         description: 'Successful regional Overture index workflow run ID'
         type: string
         default: '47870542498'
+      index_sha256:
+        description: 'Trusted SHA-256 of the selected SQLite artifact (not its ZIP)'
+        type: string
+        default: '31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417'
 permissions:
   contents: read
   actions: read
@@ -43,7 +47,9 @@ jobs:
           name: overture61-sqlite
           path: staging
       - name: Install verified regional index
-        run: python3 scripts/install_index.py overture staging/overture61.sqlite
+        env:
+          EXPECTED_INDEX_SHA256: ${{ inputs.index_sha256 || '31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417' }}
+        run: python3 scripts/install_index.py overture staging/overture61.sqlite --sha256 "$EXPECTED_INDEX_SHA256"
       - name: Verify actual regional data through API
         run: node tests/integration/region-smoke.mjs
       - name: Verify Docker image with actual regional data
@@ -56,7 +62,7 @@ jobs:
       - name: Package exact verified commit
         run: |
           version="$(cat VERSION)"
-          test "$version" = "1.0.0-rc.2"
+          test "$version" = "1.0.0-rc.3"
           mkdir -p dist
           git archive --format=tar.gz --prefix="cadastre-map-$version/" -o "dist/cadastre-map-$version.tar.gz" HEAD
           cp RELEASE_NOTES.md dist/
@@ -83,8 +89,8 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          if gh release view v1.0.0-rc.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view v1.0.0-rc.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite." >&2
             exit 1
           fi
-          gh release create v1.0.0-rc.2 cadastre-map-1.0.0-rc.2.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Cadastre Map 1.0.0-rc.2" --notes-file RELEASE_NOTES.md
+          gh release create v1.0.0-rc.3 cadastre-map-1.0.0-rc.3.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Cadastre Map 1.0.0-rc.3" --notes-file RELEASE_NOTES.md
