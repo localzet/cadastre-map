@@ -16,3 +16,5 @@ Software release candidate 1.0.0-rc.3: CI, browser, Docker and real Overture reg
 The agreed software scope is frozen; external acceptance is tracked in issue #14. RC3 packages all merged operational and source-availability fixes. No new features or changes to the separate projects are required for this gate.
 
 2026-12-08: actual official GAR and licensed housing snapshots acquired and installed; combined independent reference and three-index acceptance is tracked in PR #17 / issue #14. NSPD target availability remains independent and cannot be inferred from local indexes.
+
+RC4 release workflow rechecks all three actual indexes and publishes the checksum manifest and cross-source counts. Issue #14 remains open until live target acceptance passes. The software scope remains frozen.

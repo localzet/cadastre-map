@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "scope": "Rostov demo; data remain separate artifacts, not bundled",
+  "verifiedAt": "2026-12-08",
+  "checks": {
+    "realIndexesRun": 48018540135,
+    "housingRun": 48017584550,
+    "liveNspd": "blocked",
+    "stableRelease": false
+  },
+  "sources": [
+    {
+      "kind": "gar",
+      "file": "gar61.sqlite",
+      "source": "FNS GAR full XML",
+      "snapshotDate": "2026-12-08",
+      "count": 1127708,
+      "artifactId": 16147352970,
+      "runId": 48016336738,
+      "artifactName": "gar61-sqlite",
+      "sha256": "ede2015f0e121ab4bff8d7cba691f5902657a2b2ff523142efdd5aba81121b44"
+    },
+    {
+      "kind": "housing",
+      "file": "housing61.sqlite",
+      "source": "GIS ЖКХ / Если быть точным",
+      "publicationDate": "2026-09-17",
+      "referencePeriod": "2026-08",
+      "license": "CC BY 4.0",
+      "sourceUrl": "https://tochno.st/datasets/gisgkh",
+      "count": 21725,
+      "artifactId": 16147278534,
+      "runId": 48017584550,
+      "artifactName": "housing61-sqlite",
+      "sha256": "94c82e166b6cac2cb7f5abf1033c60ecc6b1dfdaa51f0aa4be788bd9f54c2bb3"
+    },
+    {
+      "kind": "overture",
+      "file": "overture61.sqlite",
+      "source": "Overture Maps GeoParquet",
+      "release": "2026-11-18.0",
+      "bounds": [
+        38,
+        45.9,
+        44.4,
+        50.4
+      ],
+      "count": 6454544,
+      "artifactId": 16084021259,
+      "runId": 47870542498,
+      "artifactName": "overture61-sqlite",
+      "sha256": "31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417"
+    }
+  ],
+  "note": "Artifact retention is finite; checksums identify these exact SQLite files, not provider signatures. Rebuild and revalidate new snapshots. No legal inference."
+}
