@@ -4,15 +4,6 @@ on:
     branches: [main]
     paths: ['VERSION']
   workflow_dispatch:
-    inputs:
-      index_run:
-        description: 'Successful regional Overture index workflow run ID'
-        type: string
-        default: '47870542498'
-      index_sha256:
-        description: 'Trusted SHA-256 of the selected SQLite artifact (not its ZIP)'
-        type: string
-        default: '31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417'
 permissions:
   contents: read
   actions: read
@@ -43,30 +34,45 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: ${{ inputs.index_run || '47870542498' }}
+          run-id: '48016336738'
+          name: gar61-sqlite
+          path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '48017584550'
+          name: housing61-sqlite
+          path: staging/housing-artifact
+      - name: Locate unique housing database in multi-file artifact
+        shell: bash
+        run: |
+          mapfile -d '' -t files < <(find staging/housing-artifact -type f -name housing61.sqlite -print0)
+          test "${#files[@]}" = 1
+          mv "${files[0]}" staging/housing61.sqlite
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '47870542498'
           name: overture61-sqlite
           path: staging
-      - name: Install verified regional index
-        env:
-          EXPECTED_INDEX_SHA256: ${{ inputs.index_sha256 || '31c74c1fc074088183e3d4acf69756913513ea4af4fc239e0d7f184619e6d417' }}
-        run: python3 scripts/install_index.py overture staging/overture61.sqlite --sha256 "$EXPECTED_INDEX_SHA256"
-      - name: Verify actual regional data through API
-        run: node tests/integration/region-smoke.mjs
-      - name: Verify Docker image with actual regional data
-        run: |
-          docker compose up -d --build --wait --wait-timeout 90
-          curl -fsS http://127.0.0.1:8080/api/data-status | python3 -c 'import json,sys; o=json.load(sys.stdin)["sources"]["overture"]; assert o["status"]=="available" and o["count"]==6454544'
-          curl -fsS 'http://127.0.0.1:8080/api/overture/buildings?bbox=39.704,47.224,39.708,47.228' | python3 -c 'import json,sys; f=json.load(sys.stdin)["features"]; assert f and all(x["properties"]["_geometry"]=="full_geoparquet" for x in f)'
+      - run: python3 tests/integration/real-indexes-compare.py
+      - run: node tests/integration/region-smoke.mjs
+      - run: docker compose up -d --build --wait --wait-timeout 90
+      - run: node tests/integration/real-indexes-smoke.mjs
       - if: always()
         run: docker compose logs --no-color && docker compose down -v
       - name: Package exact verified commit
         run: |
           version="$(cat VERSION)"
-          test "$version" = "1.0.0-rc.3"
+          test "$version" = "1.0.0-rc.4"
           mkdir -p dist
           git archive --format=tar.gz --prefix="cadastre-map-$version/" -o "dist/cadastre-map-$version.tar.gz" HEAD
           cp RELEASE_NOTES.md dist/
-          (cd dist && sha256sum "cadastre-map-$version.tar.gz" > SHA256SUMS)
+          cp docs/verified-data-manifest.json dist/verified-data-manifest.json
+          cp cross-source-report.json dist/cross-source-report.json
+          (cd dist && sha256sum "cadastre-map-$version.tar.gz" verified-data-manifest.json cross-source-report.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: release-package
@@ -89,8 +95,8 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          if gh release view v1.0.0-rc.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view v1.0.0-rc.4 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite." >&2
             exit 1
           fi
-          gh release create v1.0.0-rc.3 cadastre-map-1.0.0-rc.3.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Cadastre Map 1.0.0-rc.3" --notes-file RELEASE_NOTES.md
+          gh release create v1.0.0-rc.4 cadastre-map-1.0.0-rc.4.tar.gz SHA256SUMS verified-data-manifest.json cross-source-report.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Cadastre Map 1.0.0-rc.4" --notes-file RELEASE_NOTES.md
