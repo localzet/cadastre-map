@@ -39,6 +39,15 @@ def scan_csv(raw,name):
         if len(header)>250:raise ValueError("Unexpected width")
         col=region_column(header,sample)
         return [{"file":name,"sheet":None,"columns":header,"region_column":header[col] if col is not None else None,"_col":col}]
+def member_name(item):
+    name=item.filename
+    if not item.flag_bits & 0x800:
+        try: return name.encode('cp437').decode('utf-8')
+        except (UnicodeEncodeError,UnicodeDecodeError): pass
+    return name
+def real_table(item):
+    parts=pathlib.PurePosixPath(item.filename).parts
+    return not item.is_dir() and '__MACOSX' not in parts and not pathlib.PurePosixPath(item.filename).name.startswith('._') and item.filename.lower().endswith(('.xlsx','.csv'))
 def inspect_member(z,item):
     if item.file_size>256*1024**2:raise ValueError("Uncompressed member exceeds 256 MiB budget")
     with z.open(item) as raw:
@@ -81,25 +90,27 @@ try:
             if "xl/workbook.xml" in names:
                 headers=list(scan_book(p,p.name))
             else:
-                files=[x for x in z.infolist() if x.filename.lower().endswith((".xlsx",".csv"))]
+                files=[x for x in z.infolist() if real_table(x)]
                 meta["archive_member_count"]=len(files)
-                meta["member_names"]=[x.filename for x in files][:200]
+                meta["member_names"]=[member_name(x) for x in files][:100]
                 if len(files)>200:raise ValueError("Too many archive members for bounded inspection")
                 scanned=0
                 # Prioritize human-readable regional filename hints, then inspect table contents.
-                files.sort(key=lambda x:not bool(re.search(r"(^|[^0-9])61([^0-9]|$)|ростов|rostov|ru[-_]ros",x.filename,re.I)))
+                named=[x for x in files if re.search(r"ростовская область|rostov|ru[-_]ros",member_name(x),re.I)]
+                if named:files=named
                 candidates=[]
                 for item in files:
                     if scanned+item.file_size>1024*1024**2:break
                     scanned+=item.file_size
                     for entry in inspect_member(z,item):
+                        entry["decoded_file"]=member_name(item)
                         if len(headers)<2:headers.append(entry)
                         if entry["_col"] is not None:candidates.append(entry)
                 meta["scanned_uncompressed_bytes"]=scanned
                 meta["regional_candidates"]=[{k:v for k,v in x.items() if k!="_col"} for x in candidates]
                 if len(candidates)==1 and meta["source"]=="https://tochno.st/datasets/gisgkh":
-                    save_regional_csv(z,candidates[0])
                     meta["status"]="regional_extracted"
+                    save_regional_csv(z,candidates[0])
                     headers=candidates
                 elif candidates:
                     headers=candidates
