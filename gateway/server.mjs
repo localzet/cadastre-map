@@ -246,7 +246,7 @@ export function createGatewayServer({
   let url;try{url=new URL(req.url,'http://localhost')}catch{return send(res,400,'Invalid URL')}
   const asset=assets.get(url.pathname);
   if(asset&&['GET','HEAD'].includes(req.method)){
-   try{const data=await readFile(new URL('../site/'+asset[0],import.meta.url));res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*'});return res.end(req.method==='HEAD'?undefined:data)}catch{return send(res,500,'Frontend asset unavailable')}
+   try{const data=asset[0]==='config.mjs'?Buffer.from("export const DEFAULT_GATEWAY = '';\nexport const SAME_ORIGIN_GATEWAY = true;\n"):await readFile(new URL('../site/'+asset[0],import.meta.url));res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'*'});return res.end(req.method==='HEAD'?undefined:data)}catch{return send(res,500,'Frontend asset unavailable')}
   }
   if(url.pathname==='/favicon.ico'&&['GET','HEAD'].includes(req.method)){res.writeHead(204);return res.end()}
   if(!cors(req,res))return send(res,403,'Origin not allowed');

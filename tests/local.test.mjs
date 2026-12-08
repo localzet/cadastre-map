@@ -21,6 +21,9 @@ test('same-origin frontend and health endpoint',async t=>{
   const asset=await fetch(base+path,{headers:{Origin:'http://localhost:9999'}});
   assert.equal(asset.status,200,path);assert.equal(asset.headers.get('access-control-allow-origin'),'*',path);
  }
+ const config=await (await fetch(base+'/config.mjs')).text();assert.match(config,/SAME_ORIGIN_GATEWAY = true/);
+ assert.match(html,/id="garAvailability"/);assert.match(html,/id="housingAvailability"/);
+ const source=await (await fetch(base+'/app.mjs')).text();assert.doesNotMatch(source,/Подключите шлюз с индексом ЖКХ|Для поиска ГАР подключите шлюз с региональным индексом/);
  assert.equal((await fetch(base+'/favicon.ico')).status,204);
  assert.equal((await fetch(base+'/health',{headers:{Origin:'https://example.invalid'}})).status,403);
  assert.equal((await fetch(base+'/health').then(r=>r.json())).ok,true);

@@ -28,6 +28,17 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: node --check site/app.mjs
       - run: node --check gateway/server.mjs
+      - name: Configure public API for static visitors
+        env:
+          PUBLIC_GATEWAY_URL: ${{ vars.CADASTRE_GATEWAY_URL }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {writeFileSync} from 'node:fs';
+          const value=(process.env.PUBLIC_GATEWAY_URL||'').trim();
+          let url='';
+          if(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('CADASTRE_GATEWAY_URL must be a public HTTPS URL');url=u.href.replace(/\/$/,'');}
+          writeFileSync('site/config.mjs','export const DEFAULT_GATEWAY = '+JSON.stringify(url)+';\nexport const SAME_ORIGIN_GATEWAY = false;\n');
+          JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

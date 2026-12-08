@@ -4,33 +4,45 @@ import {loadRegistry,persistRegistry,inspectRegistry,reviewBuilding,reviewManual
 import {compareBuilding,isFactualBuilding,batchBuildings} from './matching.mjs';
 import {catalog,project,validBounds,featureCollection,extractFeatures,key,nspdBody,params,wmsInfo,splitBounds,ROSTOV_DEMO,ROSTOV_PRESETS,OVERTURE_RELEASE,OVERTURE_ARCHIVE,viewTiles,factualProperties,tileBuilding} from './core.mjs';
 const $=id=>document.getElementById(id), status=t=>$('status').textContent=t;
-import {DEFAULT_GATEWAY} from './config.mjs';
+import {DEFAULT_GATEWAY,SAME_ORIGIN_GATEWAY} from './config.mjs';
 const direct='https://nspd.gov.ru';
 const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
-const defaultRoot=local?location.origin:direct;
-function gateway(value){if(!value.trim())return '';const u=new URL(value);if((u.protocol!=='https:'&&!(local&&u.origin===location.origin))||u.username||u.password||u.search||u.hash)throw Error('Адрес шлюза должен быть HTTPS URL без логина, query и hash.');return u.href.replace(/\/$/,'')}
-let saved='';try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}catch{}
+const defaultRoot=local||SAME_ORIGIN_GATEWAY?location.origin:direct;
+function gateway(value){if(!value.trim())return '';const u=new URL(value);if((u.protocol!=='https:'&&!((local||SAME_ORIGIN_GATEWAY)&&u.origin===location.origin))||u.username||u.password||u.search||u.hash)throw Error('Адрес шлюза должен быть HTTPS URL без логина, query и hash.');return u.href.replace(/\/$/,'')}
+let saved=DEFAULT_GATEWAY;try{saved=localStorage.getItem('nspd-gateway')||DEFAULT_GATEWAY}catch{}
 let root=defaultRoot;try{root=gateway(saved)||defaultRoot}catch{}
 const wms=id=>root+'/api/aeggis/v3/'+id+'/wms';
 $('gateway').value=root===direct?'':root;
-$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;refreshDataStatus();cancelEdit();if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
+$('gatewayForm').onsubmit=async e=>{e.preventDefault();try{const g=gateway($('gateway').value);if(g){const r=await fetch(g+'/health',{signal:AbortSignal.timeout(8000),credentials:'omit'});if(!r.ok||!(await r.json()).ok)throw Error('Шлюз недоступен');}try{localStorage.setItem('nspd-gateway',g)}catch{}root=g||defaultRoot;garController?.abort();housingController?.abort();$('garResult').replaceChildren();$('housingResult').replaceChildren();refreshDataStatus();cancelEdit();if(remoteRegistry){remoteRegistry=null;refreshRegistry();map.closePopup()}raster.forEach(({def,layer})=>layer.setUrl(wms(def.id)));status(g?'Шлюз подключён. Запросы НСПД идут через '+g:local?'Локальный шлюз подключён.':'Прямой режим: возможны ограничения CORS.');}catch(err){status('Шлюз не подключён: '+err.message)}};
 
 let dataStatusAbort;
+let sourceStates={};
+function sourceMessage(key){
+ const label=key==='gar'?'ГАР / ФИАС':'ГИС ЖКХ';
+ if(root===direct)return label+': источник пока недоступен в этой версии стенда.';
+ const state=sourceStates[key]?.status;
+ if(state==='missing')return label+': региональные данные ещё не загружены.';
+ if(state==='invalid')return label+': региональный справочник временно недоступен.';
+ return '';
+}
+function showSourceAvailability(){for(const key of ['gar','housing']){const el=$(key+'Availability'),message=sourceMessage(key);el.textContent=message||((sourceStates[key]?.status==='available')?'Данные доступны · '+(sourceStates[key].snapshotDate||''):'Проверка доступности источника…');$(key+'Form').querySelector('button').disabled=!!message;}}
 async function refreshDataStatus(){
  dataStatusAbort?.abort();const c=new AbortController();dataStatusAbort=c;const box=$('dataStatus');
- if(root===direct){box.textContent='Прямой режим. Для проверки локальных индексов подключите шлюз.';return}
+ sourceStates={};showSourceAvailability();
+ if(root===direct){box.textContent='Статический режим: региональные индексы недоступны; настройка API — задача оператора.';return}
  box.textContent='Проверка индексов…';
  try{
   const response=await fetch(root+'/api/data-status',{signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)]),credentials:'omit'});
   if(!response.ok)throw Error('HTTP '+response.status);
   const data=await response.json();if(c.signal.aborted)return;
+  sourceStates=data.sources||{};showSourceAvailability();
   const labels={gar:'ГАР / ФИАС',overture:'Overture (полные контуры)',housing:'ГИС ЖКХ',nspd:'НСПД',osm:'OSM',registry:'Общий реестр'};
   const states={available:'индекс доступен',missing:'индекс отсутствует',invalid:'индекс повреждён или несовместим',not_checked:'внешний источник не проверялся',configured:'настроен',disabled:'отключён'};
   box.replaceChildren();
   for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+s.snapshotDate:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
- }catch(e){if(!c.signal.aborted)box.textContent='Диагностика шлюза: '+e.message}
+ }catch(e){if(!c.signal.aborted){box.textContent='Диагностика шлюза: '+e.message;for(const key of ['gar','housing'])$(key+'Availability').textContent='Не удалось проверить источник; поиск можно повторить.';}}
 }
-$('dataRefresh').onclick=refreshDataStatus;refreshDataStatus();
+$('dataRefresh').onclick=()=>{garController?.abort();housingController?.abort();$('garResult').replaceChildren();$('housingResult').replaceChildren();refreshDataStatus()};refreshDataStatus();
 const initial=new URLSearchParams(location.hash.slice(1));
 const lat=Number(initial.get('lat')),lon=Number(initial.get('lon')),z=Number(initial.get('z'));
 const map=L.map('map',{worldCopyJump:true,maxZoom:21,preferCanvas:true}).setView(initial.has('lat')&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85&&Math.abs(lon)<=180?[lat,lon]:ROSTOV_DEMO.center,z>=3&&z<=21?z:ROSTOV_DEMO.zoom);
@@ -75,7 +87,7 @@ $('opacity').oninput=()=>raster.forEach(x=>x.layer.setOpacity(Number($('opacity'
 let garController=null;
 async function lookupGar(query,container){
  garController?.abort();const c=new AbortController();garController=c;
- if(root===direct){container.textContent='Для поиска ГАР подключите шлюз с региональным индексом.';return}
+ const unavailable=sourceMessage('gar');if(unavailable){container.textContent=unavailable;return}
  container.textContent='ГАР: поиск…';
  try{
   const result=await json(params(root+'/api/gar/lookup',query),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
@@ -96,7 +108,7 @@ $('garForm').onsubmit=e=>{e.preventDefault();const id=$('garId').value.trim();co
 let housingController=null;
 async function lookupHousing(id,container){
  housingController?.abort();const c=new AbortController();housingController=c;
- if(root===direct){container.textContent='Подключите шлюз с индексом ЖКХ.';return}
+ const unavailable=sourceMessage('housing');if(unavailable){container.textContent=unavailable;return}
  container.textContent='ЖКХ: поиск…';
  try{
  const data=await json(params(root+'/api/housing/lookup',{id}),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
@@ -201,6 +213,7 @@ async function registryRequest(method='GET',payload){
 }
 $('registryConnect').onsubmit=async e=>{e.preventDefault();const token=$('registryToken').value.trim();$('registryToken').value='';
  if(root===direct){$('registryStatus').textContent='Сначала подключите собственный шлюз.';return}
+ const target=new URL(root);if(!window.isSecureContext||target.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(target.hostname)){$('registryStatus').textContent='Для передачи токена требуется HTTPS или локальный loopback.';return}
  cancelEdit();remoteRegistry={root,token};registry=null;try{await registryRequest()}catch(e){remoteRegistry=null;refreshRegistry();$('registryStatus').textContent='Сервер не подключён: '+e.message+'; используется локальный режим.'}map.closePopup();
 };
 $('registryLocal').onclick=()=>{cancelEdit();remoteRegistry=null;refreshRegistry();map.closePopup()};
