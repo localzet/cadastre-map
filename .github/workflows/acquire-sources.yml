@@ -1,0 +1,101 @@
+name: Acquire real sources
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/acquire-sources.yml'
+      - 'tests/integration/acquire-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: python3 tests/integration/acquire-gar.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gar-acquisition-report
+          path: gar-acquisition.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gar61-sqlite
+          path: data/gar61.sqlite
+          if-no-files-found: error
+          retention-days: 7
+  housing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [official, alternative]
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: python3 -m pip install openpyxl==3.1.5
+      - run: node tests/integration/acquire-housing.mjs "${{ matrix.source }}"
+      - run: python3 tests/integration/acquire-housing-schema.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: housing-acquisition-${{ matrix.source }}
+          path: housing-acquisition.json
+          if-no-files-found: warn
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check configured public gateway or direct upstream
+        env:
+          PUBLIC_GATEWAY_URL: ${{ vars.CADASTRE_GATEWAY_URL }}
+        run: |
+          if [ -n "$PUBLIC_GATEWAY_URL" ]; then
+            echo "Configured target gateway present"
+            node tests/integration/source-acceptance.mjs --gateway "$PUBLIC_GATEWAY_URL" --report acceptance.json
+          else
+            echo "No target gateway configured in CADASTRE_GATEWAY_URL; checking direct upstream only"
+            node tests/integration/source-acceptance.mjs --nspd-only --report acceptance.json
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: target-acquisition-report
+          path: acceptance.json
+          if-no-files-found: warn
