@@ -9,7 +9,7 @@ import urllib.error
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-METADATA_URL = "https://fias.nalog.ru/WebServices/Public/GetLastDownloadFileInfo"
+METADATA_URL = "https://fias-file.nalog.ru/WebServices/Public/GetLastDownloadFileInfo"
 CATALOG_URL = "https://www.nalog.gov.ru/opendata/7707329152-fias/"
 BLOCK = 16 * 1024 * 1024
 MAX_BYTES = 3 * 1024**3

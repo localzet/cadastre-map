@@ -44,6 +44,15 @@ class RemoteTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 archive_date(bad)
 
+    def test_primary_file_portal_metadata(self):
+        import json
+        calls=[]
+        def fetch(req,timeout):
+            calls.append(req.full_url)
+            return Response(json.dumps({"GarXMLFullURL":URL}).encode(),{},200)
+        self.assertEqual(latest(fetch),(URL,"2026-12-04"))
+        self.assertEqual(calls,["https://fias-file.nalog.ru/WebServices/Public/GetLastDownloadFileInfo"])
+
     def test_catalog_fallback_uses_only_official_full_archive(self):
         older="https://fias.nalog.ru/opendata/7707329152-fias/data-01122026-structure-20191024.zip"
         current="https://fias.nalog.ru/opendata/7707329152-fias/data-04122026-structure-20191024.zip"

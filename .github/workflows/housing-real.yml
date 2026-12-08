@@ -1,0 +1,65 @@
+name: Import verified real housing dataset
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/housing-real.yml'
+      - 'tests/integration/housing-import-real.py'
+      - 'tests/integration/housing-real-smoke.mjs'
+      - 'scripts/mappings/housing-tochno-20260917.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '48017007351'
+          name: housing61-licensed-source
+          path: staging
+      - run: python3 tests/integration/housing-import-real.py
+      - run: node tests/integration/housing-real-smoke.mjs
+      - name: Verify installed housing index in Docker
+        run: |
+          docker compose up -d --build --wait --wait-timeout 90
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          const samples=JSON.parse(await readFile('staging/housing-lookup-samples.json','utf8'));
+          for(const [kind,s] of Object.entries(samples)){
+            const r=await fetch('http://127.0.0.1:8080/api/housing/lookup?'+new URLSearchParams({id:s.id}));
+            assert.equal(r.status,200);
+            const d=await r.json();assert.equal(d.items.length,1);assert.equal(d.items[0].attributes.address,s.address);assert.equal(d.referencePeriod,'2026-08');
+            console.log('Docker actual '+kind+' lookup PASS');
+          }
+          JS
+      - if: always()
+        run: docker compose logs --no-color && docker compose down -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: housing61-sqlite
+          path: |
+            data/housing61.sqlite
+            housing-real-report.json
+            staging/housing61-source.json
+          if-no-files-found: error
+          retention-days: 7

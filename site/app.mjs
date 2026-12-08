@@ -25,7 +25,7 @@ function sourceMessage(key){
  if(state==='invalid')return label+': региональный справочник временно недоступен.';
  return '';
 }
-function showSourceAvailability(){for(const key of ['gar','housing']){const el=$(key+'Availability'),message=sourceMessage(key);el.textContent=message||((sourceStates[key]?.status==='available')?'Данные доступны · '+(sourceStates[key].snapshotDate||''):'Проверка доступности источника…');$(key+'Form').querySelector('button').disabled=!!message;}}
+function showSourceAvailability(){for(const key of ['gar','housing']){const el=$(key+'Availability'),message=sourceMessage(key);el.textContent=message||((sourceStates[key]?.status==='available')?'Данные доступны · '+(sourceStates[key].referencePeriod?sourceStates[key].referencePeriod+' (период данных)':sourceStates[key].snapshotDate||''):'Проверка доступности источника…');$(key+'Form').querySelector('button').disabled=!!message;}}
 async function refreshDataStatus(){
  dataStatusAbort?.abort();const c=new AbortController();dataStatusAbort=c;const box=$('dataStatus');
  sourceStates={};showSourceAvailability();
@@ -39,7 +39,7 @@ async function refreshDataStatus(){
   const labels={gar:'ГАР / ФИАС',overture:'Overture (полные контуры)',housing:'ГИС ЖКХ',nspd:'НСПД',osm:'OSM',registry:'Общий реестр'};
   const states={available:'индекс доступен',missing:'индекс отсутствует',invalid:'индекс повреждён или несовместим',not_checked:'внешний источник не проверялся',configured:'настроен',disabled:'отключён'};
   box.replaceChildren();
-  for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+s.snapshotDate:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
+  for(const [key,name] of Object.entries(labels)){const s=data.sources[key],p=document.createElement('p');p.textContent=name+': '+(states[s?.status]||'неизвестно')+(s?.count?' · '+s.count.toLocaleString('ru-RU')+' записей':'')+(s?.snapshotDate?' · '+(s.snapshotDateKind==='publication'?'опубликовано ':'')+s.snapshotDate:'')+(s?.referencePeriod?' · период '+s.referencePeriod:'')+(s?.release?' · '+s.release:'')+(s?.extent?' · bbox '+s.extent.join(', '):'');box.append(p)}
  }catch(e){if(!c.signal.aborted){box.textContent='Диагностика шлюза: '+e.message;for(const key of ['gar','housing'])$(key+'Availability').textContent='Не удалось проверить источник; поиск можно повторить.';}}
 }
 $('dataRefresh').onclick=()=>{garController?.abort();housingController?.abort();$('garResult').replaceChildren();$('housingResult').replaceChildren();refreshDataStatus()};refreshDataStatus();
@@ -118,7 +118,7 @@ async function lookupHousing(id,container){
  try{
  const data=await json(params(root+'/api/housing/lookup',{id}),AbortSignal.any([c.signal,AbortSignal.timeout(10000)]));
  if(c.signal.aborted)return;container.replaceChildren();
- const h=document.createElement('p');h.textContent=data.source+' · '+data.snapshotDate+' · '+data.license+' · справочные атрибуты по идентификатору, не геометрия ЕГРН.';container.append(h);
+ const h=document.createElement('p');h.textContent=data.source+' · '+(data.snapshotDateKind==='publication'?'опубликовано ':'снимок ')+data.snapshotDate+(data.referencePeriod?' · период данных '+data.referencePeriod:'')+' · '+data.license+' · справочные атрибуты по идентификатору, не геометрия ЕГРН.';container.append(h);
  const names={address:'Адрес',year:'Год постройки',floors:'Этажность',area:'Площадь',wall:'Материал стен',condition:'Состояние',wear:'Износ',management:'Управление'};
  for(const item of data.items){const el=document.createElement('dl');for(const [k,v] of Object.entries(item.attributes)){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=names[k]||k;dd.textContent=v;el.append(dt,dd)}container.append(el)}
  if(!data.items.length)container.append(document.createTextNode('В загруженной выгрузке совпадений нет.'));

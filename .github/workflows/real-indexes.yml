@@ -1,0 +1,71 @@
+name: Verify three real regional indexes
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-indexes.yml'
+      - 'tests/integration/real-indexes-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: real-indexes-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: refs/heads/${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '48016336738'
+          name: gar61-sqlite
+          path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '48017584550'
+          name: housing61-sqlite
+          path: staging/housing-artifact
+      - name: Locate unique housing database in multi-file artifact
+        shell: bash
+        run: |
+          mapfile -d '' -t files < <(find staging/housing-artifact -type f -name housing61.sqlite -print0)
+          test "${#files[@]}" = 1
+          mv "${files[0]}" staging/housing61.sqlite
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '47870542498'
+          name: overture61-sqlite
+          path: staging
+      - run: python3 tests/integration/real-indexes-compare.py
+      - run: node tests/integration/region-smoke.mjs
+      - run: docker compose up -d --build --wait --wait-timeout 90
+      - run: node tests/integration/real-indexes-smoke.mjs
+      - if: always()
+        run: docker compose logs --no-color && docker compose down -v
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-source-report
+          path: cross-source-report.json
+          if-no-files-found: warn
