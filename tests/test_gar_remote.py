@@ -70,3 +70,41 @@ class RemoteTest(unittest.TestCase):
             return Response(raw,{},200)
         self.assertEqual(latest(fetch),(current,"2024-12-04"))
         self.assertEqual(called,[METADATA_URL,CATALOG_URL])
+
+    def test_incomplete_range_retry_preserves_validator_and_budgets(self):
+        calls=[]
+        data=b"abcdefghi"
+        def fetch(req,timeout):
+            first,last=map(int,req.get_header("Range")[6:].split("-"))
+            calls.append((first,last,req.get_header("If-range")))
+            body=data[first:last+1]
+            if len(calls)==2:body=body[:-1]
+            return Response(body,{"Content-Range":f"bytes {first}-{last}/{len(data)}","ETag":'"same"'})
+        with RemoteZip(URL,open_url=fetch,block=4,interval=0,max_bytes=9) as remote:
+            self.assertEqual(remote.read(4),b"abcd")
+            self.assertEqual(remote.requests,3)
+            self.assertEqual(remote.requested,9)
+            self.assertEqual(remote.downloaded,5)
+            self.assertEqual(calls,[(0,0,None),(0,3,'"same"'),(0,3,'"same"')])
+            with self.assertRaisesRegex(ValueError,"transfer budget"):remote.read(4)
+    def test_short_range_exhaustion_and_changed_validator_fail_closed(self):
+        for changed in (False,True):
+            calls=[]
+            def fetch(req,timeout):
+                first,last=map(int,req.get_header("Range")[6:].split("-"))
+                calls.append((first,last))
+                body=b"x" if len(calls)==1 else b""
+                tag='"changed"' if changed and len(calls)>=3 else '"same"'
+                return Response(body,{"Content-Range":f"bytes {first}-{last}/16","ETag":tag})
+            with RemoteZip(URL,open_url=fetch,block=4,interval=0) as remote:
+                with self.assertRaisesRegex(ValueError,"archive changed" if changed else "Incomplete FNS range"):
+                    remote.read(4)
+                self.assertEqual(len(calls),3 if changed else 4)
+    def test_denial_is_not_retried(self):
+        calls=[]
+        def fetch(req,timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(URL,429,"Too Many Requests",{},None)
+        with self.assertRaises(urllib.error.HTTPError):
+            RemoteZip(URL,open_url=fetch,interval=0)
+        self.assertEqual(len(calls),1)
