@@ -225,7 +225,9 @@ python3 scripts/registry_backup.py backup "$registry_dir/reviews.sqlite" "backup
 ```sh
 mkdir -p staging
 gh run download 48016336738 --repo localzet/cadastre-map --name gar61-sqlite --dir staging
-gh run download 48017584550 --repo localzet/cadastre-map --name housing61-sqlite --dir staging
+gh run download 48017584550 --repo localzet/cadastre-map --name housing61-sqlite --dir staging/housing-artifact
+mapfile -d '' -t files < <(find staging/housing-artifact -type f -name housing61.sqlite -print0)
+test "${#files[@]}" = 1 && mv "${files[0]}" staging/housing61.sqlite
 gh run download 47870542498 --repo localzet/cadastre-map --name overture61-sqlite --dir staging
 python3 scripts/install_index.py gar staging/gar61.sqlite --sha256 ede2015f0e121ab4bff8d7cba691f5902657a2b2ff523142efdd5aba81121b44
 python3 scripts/install_index.py housing staging/housing61.sqlite --sha256 94c82e166b6cac2cb7f5abf1033c60ecc6b1dfdaa51f0aa4be788bd9f54c2bb3

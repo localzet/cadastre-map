@@ -43,7 +43,13 @@ jobs:
           repository: ${{ github.repository }}
           run-id: '48017584550'
           name: housing61-sqlite
-          path: staging
+          path: staging/housing-artifact
+      - name: Locate unique housing database in multi-file artifact
+        shell: bash
+        run: |
+          mapfile -d '' -t files < <(find staging/housing-artifact -type f -name housing61.sqlite -print0)
+          test "${#files[@]}" = 1
+          mv "${files[0]}" staging/housing61.sqlite
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
