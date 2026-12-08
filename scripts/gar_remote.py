@@ -1,6 +1,7 @@
 """Read the official full GAR ZIP using bounded, sequential HTTP Range requests."""
 import datetime as dt
 import io
+import http.client
 import json
 import re
 import time
@@ -78,6 +79,9 @@ def latest(open_url=None):
         raise ValueError("FNS catalog exceeds limit")
     return catalog_latest(raw)
 
+class IncompleteRange(ValueError):
+    """A short body following a validated range and version header."""
+
 class RemoteZip(io.RawIOBase):
     def __init__(self, url, *, open_url=None, block=BLOCK, max_bytes=MAX_BYTES, interval=1):
         archive_date(url)
@@ -89,6 +93,7 @@ class RemoteZip(io.RawIOBase):
         self.last = 0
         self.requests = 0
         self.downloaded = 0
+        self.requested = 0  # charge failed attempts against the same transfer budget
         self.pos = 0
         self.total = None
         self.validator = None
@@ -108,8 +113,19 @@ class RemoteZip(io.RawIOBase):
         self.pos = pos
         return pos
     def _get(self, start, end):
+        # Retry only a truncated, otherwise valid 206 response. Do not retry HTTP
+        # denials, rate limits, wrong ranges or archive/version mismatches.
+        for attempt in range(3):
+            try:
+                return self._get_once(start, end)
+            except IncompleteRange:
+                if attempt == 2:
+                    raise
+                time.sleep(self.interval * (attempt + 1))
+
+    def _get_once(self, start, end):
         count = end - start + 1
-        if self.requests >= MAX_REQUESTS or self.downloaded + count > self.max_bytes:
+        if self.requests >= MAX_REQUESTS or self.requested + count > self.max_bytes:
             raise ValueError("GAR transfer budget exceeded; use a local full archive instead")
         headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity", "User-Agent": "CadastreMap GAR regional importer/1.0"}
         if self.validator:
@@ -119,6 +135,7 @@ class RemoteZip(io.RawIOBase):
             time.sleep(delay)
         self.last = time.monotonic()
         self.requests += 1
+        self.requested += count
         with self.open_url(urllib.request.Request(self.url, headers=headers), timeout=90) as r:
             if r.status != 206:
                 raise ValueError("FNS does not support byte ranges; use a local full archive instead")
@@ -135,9 +152,14 @@ class RemoteZip(io.RawIOBase):
             if not validator:
                 raise ValueError("FNS archive has no stable version validator")
             self.total, self.validator = total, validator
-            raw = r.read(count + 1)
-            if len(raw) != count:
-                raise ValueError("Incomplete FNS range")
+            try:
+                raw = r.read(count + 1)
+            except http.client.IncompleteRead as e:
+                raise IncompleteRange("Incomplete FNS range") from e
+            if len(raw) < count:
+                raise IncompleteRange("Incomplete FNS range")
+            if len(raw) > count:
+                raise ValueError("Oversized FNS range")
             self.downloaded += count
             return raw
     def read(self, size=-1):
